@@ -119,7 +119,8 @@ export async function cancel(req: Request, res: Response): Promise<void> {
     const chequeLeaf = await chequeLeafService.cancel(
       id,
       req.body?.reason,
-      req.employee?.id
+      req.employee?.id,
+      req.body?.amount
     );
     res.json(chequeLeaf);
   } catch (error) {

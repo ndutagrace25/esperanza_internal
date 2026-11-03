@@ -7,9 +7,18 @@ export type CreateChequeLeafData = {
   amount: number | string;
   description?: string | null;
   chequeDate?: string | Date | null;
+  /**
+   * Record a leaf that was spoiled or voided before it was ever issued.
+   * A cancelled leaf may have an amount of 0.
+   */
+  status?: ChequeLeafStatus;
+  cancelledReason?: string | null;
 };
 
-export type UpdateChequeLeafData = Partial<CreateChequeLeafData>;
+export type UpdateChequeLeafData = Omit<
+  Partial<CreateChequeLeafData>,
+  "status" | "cancelledReason"
+>;
 
 export type ChequeLeafListOptions = {
   page?: number;
@@ -40,7 +49,11 @@ const recordedBySelect = {
  */
 const CHEQUE_NUMBER_LOCK_KEY = 7243001;
 
-function parseAmount(value: number | string | undefined): Prisma.Decimal {
+/** Issued cheques need an amount above 0; cancelled leaves may be 0. */
+function parseAmount(
+  value: number | string | undefined,
+  { allowZero = false }: { allowZero?: boolean } = {}
+): Prisma.Decimal {
   let amount: Prisma.Decimal;
   try {
     amount = new Prisma.Decimal(
@@ -49,8 +62,13 @@ function parseAmount(value: number | string | undefined): Prisma.Decimal {
   } catch {
     throw new Error("Amount must be a valid number");
   }
-  if (amount.isNaN() || amount.lte(0)) {
-    throw new Error("Amount must be greater than 0");
+  if (amount.isNaN()) {
+    throw new Error("Amount must be a valid number");
+  }
+  if (allowZero ? amount.lt(0) : amount.lte(0)) {
+    throw new Error(
+      allowZero ? "Amount cannot be negative" : "Amount must be greater than 0"
+    );
   }
   return amount.toDecimalPlaces(2);
 }
@@ -158,7 +176,14 @@ export async function create(
   if (!data.payee || !data.payee.trim()) {
     throw new Error("Payee is required");
   }
-  const amount = parseAmount(data.amount);
+  const isCancelled = data.status === "CANCELLED";
+  if (data.status !== undefined && data.status !== "ISSUED" && !isCancelled) {
+    throw new Error("Invalid cheque leaf status");
+  }
+  if (isCancelled && !data.cancelledReason?.trim()) {
+    throw new Error("A reason is required to cancel a cheque leaf");
+  }
+  const amount = parseAmount(data.amount, { allowZero: isCancelled });
   const chequeDate = parseChequeDate(data.chequeDate);
 
   const chequeLeaf = await prisma.$transaction(async (tx) => {
@@ -171,6 +196,11 @@ export async function create(
         amount,
         description: data.description?.trim() || null,
         ...(chequeDate && { chequeDate }),
+        ...(isCancelled && {
+          status: "CANCELLED" as const,
+          cancelledReason: data.cancelledReason!.trim(),
+          cancelledAt: new Date(),
+        }),
         ...(performedBy && { recordedBy: { connect: { id: performedBy } } }),
       },
     });
@@ -240,12 +270,14 @@ export async function update(
 
 /**
  * Mark a leaf as cancelled (spoiled, voided or stopped). The record and its
- * number are kept so the cheque book sequence has no gaps.
+ * number are kept so the cheque book sequence has no gaps. An amount may be
+ * given to correct it on cancel; a cancelled leaf may have an amount of 0.
  */
 export async function cancel(
   id: string,
   reason: string | undefined,
-  performedBy?: string
+  performedBy?: string,
+  amount?: number | string
 ): Promise<ChequeLeaf> {
   const existing = await prisma.chequeLeaf.findUnique({ where: { id } });
   if (!existing) {
@@ -257,11 +289,16 @@ export async function cancel(
   if (!reason || !reason.trim()) {
     throw new Error("A reason is required to cancel a cheque leaf");
   }
+  const newAmount =
+    amount === undefined || amount === null
+      ? undefined
+      : parseAmount(amount, { allowZero: true });
 
   const chequeLeaf = await prisma.chequeLeaf.update({
     where: { id },
     data: {
       status: "CANCELLED",
+      ...(newAmount !== undefined && { amount: newAmount }),
       cancelledReason: reason.trim(),
       cancelledAt: new Date(),
     },
