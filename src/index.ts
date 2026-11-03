@@ -6,6 +6,7 @@ import { startPaymentReminderCron } from "./jobs/paymentReminderCron.js";
 import { startPaymentExtensionReminderCron } from "./jobs/paymentExtensionReminderCron.js";
 import { startSmsBalanceCron } from "./jobs/smsBalanceCron.js";
 import { startStandbyReminderCron } from "./jobs/standbyReminderCron.js";
+import { startSubscriptionExpiryAlertCron } from "./jobs/subscriptionExpiryAlertCron.js";
 
 const app = express();
 
@@ -49,4 +50,6 @@ app.listen(env.PORT, () => {
   startSmsBalanceCron();
   // Weekend standby SMS: every Saturday at 9:00 AM
   startStandbyReminderCron();
+  // Subscription expiry alert: daily at 9:00 AM, SMS directors about clients expiring in 3 days or less
+  startSubscriptionExpiryAlertCron();
 });

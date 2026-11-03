@@ -26,6 +26,13 @@ router.post(
   smsController.testBalanceAlert
 );
 
+// Test subscription expiry alert cron (triggers same logic as scheduled job)
+router.post(
+  "/test-subscription-expiry-alert",
+  authorize("DIRECTOR"),
+  smsController.testSubscriptionExpiryAlert
+);
+
 // Test payment reminder cron (triggers same logic as scheduled job)
 router.post(
   "/test-payment-reminders",

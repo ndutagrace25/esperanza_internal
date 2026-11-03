@@ -3,6 +3,7 @@ import * as smsService from "../services/smsService.js";
 import * as bulkSmsService from "../services/bulkSmsService.js";
 import { sendPaymentReminders } from "../services/paymentReminderService.js";
 import { checkSmsBalanceAndNotify } from "../services/smsBalanceService.js";
+import { notifyDirectorsOfExpiringSubscriptions } from "../services/subscriptionExpiryAlertService.js";
 
 /**
  * POST /sms/send
@@ -126,6 +127,35 @@ export async function testBalanceAlert(
     console.error("Error running SMS balance check:", error);
     const message =
       error instanceof Error ? error.message : "Failed to check SMS balance";
+    res.status(500).json({ error: message });
+  }
+}
+
+/**
+ * POST /sms/test-subscription-expiry-alert
+ * Run the daily subscription expiry alert now (same as cron).
+ * Query: date (optional) ISO date string e.g. 2026-11-05 to run "as if" that date.
+ */
+export async function testSubscriptionExpiryAlert(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const dateParam = req.query["date"] as string | undefined;
+    const now = dateParam ? new Date(dateParam) : new Date();
+    if (isNaN(now.getTime())) {
+      res.status(400).json({ error: "date must be a valid ISO date" });
+      return;
+    }
+
+    const result = await notifyDirectorsOfExpiringSubscriptions(now);
+    res.json(result);
+  } catch (error) {
+    console.error("Error running subscription expiry alert:", error);
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Failed to run subscription expiry alert";
     res.status(500).json({ error: message });
   }
 }
