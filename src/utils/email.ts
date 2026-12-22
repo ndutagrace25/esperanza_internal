@@ -17,6 +17,7 @@ export type EmailOptions = {
   subject: string;
   html: string;
   text?: string;
+  attachments?: { filename: string; content: string | Buffer; contentType?: string }[];
 };
 
 /**
@@ -30,6 +31,7 @@ export async function sendEmail(options: EmailOptions): Promise<void> {
       subject: options.subject,
       text: options.text,
       html: options.html,
+      ...(options.attachments && { attachments: options.attachments }),
     });
   } catch (error) {
     console.error("Error sending email:", error);
