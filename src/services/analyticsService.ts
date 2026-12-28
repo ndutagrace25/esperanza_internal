@@ -3,7 +3,7 @@ import { prisma } from "../lib/prisma.js";
 
 /**
  * Business analytics for directors: month-by-month totals for clients,
- * expenses, revenue and cheque leaves. Dates are bucketed in Nairobi time.
+ * expenses, revenue, cheque leaves and commissions. Dates are bucketed in Nairobi time.
  * Each list has one row per (year, month) that has data; the page adds them
  * up into years, quarters and so on.
  */
@@ -42,6 +42,21 @@ export type ChequeMonth = {
   cancelledCount: number;
 };
 
+/** One commission given out, and where it was recorded */
+export type CommissionEntry = {
+  year: number;
+  month: number;
+  /** YYYY-MM-DD, in Nairobi time */
+  date: string;
+  /** PAYOUT = commission payment on a sale; SALE_ITEM / EXPENSE = older ways of entering it */
+  source: "PAYOUT" | "SALE_ITEM" | "EXPENSE";
+  /** Sale number, or the expense's description */
+  reference: string;
+  /** Sales person for payouts, client for sale items */
+  name: string | null;
+  amount: string;
+};
+
 export type AnalyticsReport = {
   /** New clients, by the date they were added (archived clients left out) */
   clients: MonthCount[];
@@ -58,7 +73,15 @@ export type AnalyticsReport = {
   salesMade: MonthAmount[];
   /** Cheque leaves, by cheque date */
   chequeLeaves: ChequeMonth[];
+  /** Commissions given out, newest first */
+  commissions: CommissionEntry[];
 };
+
+/**
+ * Matches "commission(s)" as a whole word, so "testing and commissioning"
+ * is not mistaken for a sales commission.
+ */
+const COMMISSION_WORD = "\\mcommissions?\\M";
 
 type RawAmountRow = { year: number; month: number; count: bigint; amount: unknown };
 
@@ -72,7 +95,7 @@ function toAmountRows(rows: RawAmountRow[]): MonthAmount[] {
 }
 
 export async function getReport(): Promise<AnalyticsReport> {
-  const [clients, clientsLeft, expenses, collected, sales, cheques] = await Promise.all([
+  const [clients, clientsLeft, expenses, collected, sales, cheques, commissions] = await Promise.all([
     prisma.$queryRaw<{ year: number; month: number; count: bigint }[]>(Prisma.sql`
       SELECT ${yearMonth(`"createdAt"`)}, COUNT(*)::bigint AS count
       FROM "clients"
@@ -170,6 +193,52 @@ export async function getReport(): Promise<AnalyticsReport> {
       GROUP BY 1, 2
       ORDER BY 1, 2
     `),
+    // Commissions were entered as a sale item or an expense before sales had
+    // their own commission payments. A sale item is skipped when its sale also
+    // has commission payments, so the same commission is not counted twice.
+    prisma.$queryRaw<
+      {
+        year: number;
+        month: number;
+        date: string;
+        source: CommissionEntry["source"];
+        reference: string;
+        name: string | null;
+        amount: unknown;
+      }[]
+    >(Prisma.sql`
+      WITH given AS (
+        SELECT cp."paymentDate" AS "at", 'PAYOUT' AS source,
+          s."saleNumber" AS reference, sp."name" AS name, cp."amount" AS amount
+        FROM "sale_commission_payments" cp
+        JOIN "sales" s ON s."id" = cp."saleId"
+        LEFT JOIN "sales_people" sp ON sp."id" = s."commissionSalesPersonId"
+        UNION ALL
+        SELECT s."saleDate", 'SALE_ITEM', s."saleNumber", cl."companyName", ABS(si."totalPrice")
+        FROM "sale_items" si
+        JOIN "sales" s ON s."id" = si."saleId"
+        JOIN "clients" cl ON cl."id" = s."clientId"
+        JOIN "products" p ON p."id" = si."productId"
+        LEFT JOIN "product_categories" pc ON pc."id" = p."categoryId"
+        WHERE s."status" NOT IN ('DRAFT'::"SaleStatus", 'CANCELLED'::"SaleStatus")
+          AND (p."name" ~* ${COMMISSION_WORD} OR pc."name" ~* ${COMMISSION_WORD})
+          AND NOT EXISTS (
+            SELECT 1 FROM "sale_commission_payments" cp WHERE cp."saleId" = s."id"
+          )
+        UNION ALL
+        SELECT e."expenseDate", 'EXPENSE', e."description", NULL,
+          CASE WHEN e."status" = 'PAID'::"ExpenseStatus" THEN e."amount" ELSE e."amountPaid" END
+        FROM "expenses" e
+        JOIN "expense_categories" c ON c."id" = e."categoryId"
+        WHERE e."status" IN ('PARTIALLY_PAID'::"ExpenseStatus", 'PAID'::"ExpenseStatus")
+          AND (e."description" ~* ${COMMISSION_WORD} OR c."name" ~* ${COMMISSION_WORD})
+      )
+      SELECT ${yearMonth(`"at"`)},
+        TO_CHAR("at" AT TIME ZONE 'UTC' AT TIME ZONE 'Africa/Nairobi', 'YYYY-MM-DD') AS date,
+        source, reference, name, amount
+      FROM given
+      ORDER BY "at" DESC
+    `),
   ]);
 
   return {
@@ -199,6 +268,10 @@ export async function getReport(): Promise<AnalyticsReport> {
       issuedCount: Number(r.issued_count),
       issuedAmount: String(r.issued_amount ?? "0"),
       cancelledCount: Number(r.cancelled_count),
+    })),
+    commissions: commissions.map((r) => ({
+      ...r,
+      amount: String(r.amount ?? "0"),
     })),
   };
 }
