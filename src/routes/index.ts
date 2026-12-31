@@ -17,6 +17,7 @@ import clientSubscriptionRoutes from "./clientSubscriptionRoutes.js";
 import smsRoutes from "./smsRoutes.js";
 import chequeLeafRoutes from "./chequeLeafRoutes.js";
 import analyticsRoutes from "./analyticsRoutes.js";
+import simaxisRevenueRoutes from "./simaxisRevenueRoutes.js";
 import standbyRoutes from "./standbyRoutes.js";
 import publicRoutes from "./publicRoutes.js";
 import salesAppRoutes from "./salesAppRoutes.js";
@@ -48,6 +49,7 @@ router.use("/sales-people", authenticate, salesPersonRoutes);
 router.use("/expenses", authenticate, expenseRoutes);
 router.use("/cheque-leaves", authenticate, chequeLeafRoutes);
 router.use("/analytics", authenticate, analyticsRoutes);
+router.use("/simaxis-revenue", authenticate, simaxisRevenueRoutes);
 router.use("/standby", authenticate, standbyRoutes);
 
 export default router;

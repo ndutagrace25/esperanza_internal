@@ -89,4 +89,8 @@ export const env = {
   // line) used to sign client licences. Generate with `npm run license:keygen`.
   // Never commit it; the matching public key is built into the Ventura backend.
   LICENSE_PRIVATE_KEY: process.env["LICENSE_PRIVATE_KEY"] || "",
+
+  // Simaxis partner API: our share of their revenue and what they have paid us
+  SIMAXIS_API_URL: process.env["SIMAXIS_API_URL"] || "",
+  SIMAXIS_API_KEY: process.env["SIMAXIS_API_KEY"] || "",
 } as const;
