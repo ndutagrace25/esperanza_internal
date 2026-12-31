@@ -39,6 +39,7 @@ model Employee {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   systemLogs SystemLog[]
+  signedDocumentsUploaded SignedDocument[]
   assignedClients Client[]  // Clients assigned to this employee
   broughtInClients Client[] @relation("EmployeeToClient")
   jobCards JobCard[] @relation("JobCardsCreated")
@@ -782,6 +783,7 @@ model Quotation {
   createdAt         DateTime         @default(now()) @map("created_at")
   updatedAt         DateTime         @updatedAt @map("updated_at")
   items             QuotationItem[]
+  signedDocuments   SignedDocument[]
 
   @@index([potentialClientId])
   @@index([clientId])
@@ -839,6 +841,7 @@ model Invoice {
   createdAt     DateTime      @default(now()) @map("created_at")
   updatedAt     DateTime      @updatedAt @map("updated_at")
   items         InvoiceItem[]
+  signedDocuments SignedDocument[]
 
   @@index([saleId])
   @@index([clientId])
@@ -871,10 +874,34 @@ model ClientDomain {
   renewalDate       DateTime @map("renewal_date") @db.Date
   /// Last reminder sent for this renewal date, in days before it (-1 = after it passed)
   lastReminderStage Int?     @map("last_reminder_stage")
+  /// Last renewal SMS a director sent the client for this renewal date, and the amount asked
+  lastClientSmsAt     DateTime? @map("last_client_sms_at")
+  lastClientSmsAmount Decimal?  @map("last_client_sms_amount") @db.Decimal(10, 2)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
   @@index([clientId])
   @@index([renewalDate])
   @@map("client_domains")
+}
+
+/// Scan or photo of a quotation or invoice signed by the client, kept in private storage.
+/// Belongs to exactly one of the two (enforced by a database check).
+model SignedDocument {
+  id           String     @id @default(cuid())
+  quotationId  String?    @map("quotation_id")
+  quotation    Quotation? @relation(fields: [quotationId], references: [id], onDelete: Restrict)
+  invoiceId    String?    @map("invoice_id")
+  invoice      Invoice?   @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  storagePath  String     @unique @map("storage_path")
+  contentType  String     @map("content_type")
+  /// Set when replaced, or when the quotation was edited after signing
+  supersededAt DateTime?  @map("superseded_at")
+  uploadedById String?    @map("uploaded_by_id")
+  uploadedBy   Employee?  @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  @@index([quotationId])
+  @@index([invoiceId])
+  @@map("signed_documents")
 }

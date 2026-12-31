@@ -476,6 +476,16 @@ export async function findAll(
         },
         orderBy: { paidAt: "asc" },
       },
+      // The signed copy of the quotation this sale came from, if any
+      quotation: {
+        select: {
+          quotationNumber: true,
+          signedDocuments: {
+            where: { supersededAt: null },
+            select: { id: true },
+          },
+        },
+      },
       createdAt: true,
       updatedAt: true,
     },

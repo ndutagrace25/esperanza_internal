@@ -12,5 +12,7 @@ router.get("/export/pdf", clientDomainController.downloadPdf);
 router.get("/export/csv", clientDomainController.downloadCsv);
 router.post("/", clientDomainController.create);
 router.patch("/:id", clientDomainController.update);
+router.get("/:id/client-sms", clientDomainController.getClientSms);
+router.post("/:id/client-sms", clientDomainController.sendClientSms);
 
 export default router;

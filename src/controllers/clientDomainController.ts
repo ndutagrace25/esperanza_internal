@@ -4,6 +4,7 @@ import {
   buildDomainsCsv,
   buildDomainsPdf,
 } from "../services/clientDomainExportService.js";
+import * as clientDomainSmsService from "../services/clientDomainSmsService.js";
 import { handle, sendPdf } from "../utils/http.js";
 import { getParam } from "../utils/params.js";
 import { getPagination, getQueryString } from "../utils/query.js";
@@ -31,6 +32,20 @@ export const create = handle(async (req, res) => {
 export const update = handle(async (req, res) => {
   res.json(
     await clientDomainService.update(
+      getParam(req.params["id"]),
+      req.body ?? {},
+      req.employee?.id
+    )
+  );
+});
+
+export const getClientSms = handle(async (req, res) => {
+  res.json(await clientDomainSmsService.getDraft(getParam(req.params["id"])));
+});
+
+export const sendClientSms = handle(async (req, res) => {
+  res.json(
+    await clientDomainSmsService.send(
       getParam(req.params["id"]),
       req.body ?? {},
       req.employee?.id

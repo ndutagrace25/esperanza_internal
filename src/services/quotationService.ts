@@ -2,6 +2,7 @@ import { prisma } from "../lib/prisma.js";
 import type { Client, Prisma, QuotationStatus } from "@prisma/client";
 import { createLog } from "./systemLogService.js";
 import { generateSaleNumber } from "./saleService.js";
+import { signedDocumentsInclude, supersede } from "./signedDocumentService.js";
 import {
   convertInTransaction,
   logConversion,
@@ -29,6 +30,8 @@ export type QuotationListOptions = {
   limit: number;
   search?: string | undefined;
   status?: QuotationStatus | undefined;
+  /** true = has a current signed copy; false = accepted but still without one */
+  signed?: boolean | undefined;
 };
 
 const recipientSelect = {
@@ -61,6 +64,7 @@ const include = {
     include: { product: { select: { id: true, name: true, unit: true } } },
     orderBy: { position: "asc" },
   },
+  signedDocuments: signedDocumentsInclude,
 } satisfies Prisma.QuotationInclude;
 
 export type QuotationWithRelations = Prisma.QuotationGetPayload<{
@@ -124,10 +128,17 @@ async function lockOpenQuotation(tx: Prisma.TransactionClient, id: string) {
 }
 
 export async function findAll(options: QuotationListOptions) {
-  const { page, limit, search, status } = options;
+  const { page, limit, search, status, signed } = options;
   const contains = search && { contains: search, mode: "insensitive" as const };
   const where: Prisma.QuotationWhereInput = {
     ...(status && { status }),
+    ...(signed === true && {
+      signedDocuments: { some: { supersededAt: null } },
+    }),
+    ...(signed === false && {
+      status: "ACCEPTED" as const,
+      signedDocuments: { none: { supersededAt: null } },
+    }),
     ...(contains && {
       OR: [
         { quotationNumber: contains },
@@ -252,6 +263,8 @@ export async function update(
     const answered =
       existing.status === "ACCEPTED" || existing.status === "DECLINED";
 
+    // The client signed the old version, not this one
+    await supersede(tx, { quotationId: id });
     const quotation = await tx.quotation.update({
       where: { id },
       data: {
@@ -314,6 +327,11 @@ export async function remove(id: string, performedBy?: string): Promise<void> {
     const quotation = await lockOpenQuotation(tx, id);
     if (quotation.status !== "DRAFT") {
       throw new Error("Only draft quotations can be deleted");
+    }
+    if (quotation.signedDocuments.length > 0) {
+      throw new Error(
+        "This quotation has a signed copy, so it cannot be deleted. Mark it as declined instead."
+      );
     }
     await tx.quotation.delete({ where: { id } });
     return quotation;

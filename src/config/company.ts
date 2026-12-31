@@ -5,3 +5,11 @@ export const COMPANY = {
   email: "info@esperanza.co.ke",
   address: "Nairobi, Kenya",
 } as const;
+
+/** How clients pay us, as written in SMS messages. */
+export const PAYMENT_DETAILS = [
+  "Company name: ESPERANZA DIGITAL SOLUTIONS LTD",
+  "Bank account: 2053858417",
+  "Paybill: 303030",
+  "Account number: 2053858417",
+].join("\n");

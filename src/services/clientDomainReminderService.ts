@@ -1,6 +1,7 @@
 import { prisma } from "../lib/prisma.js";
 import { normalizeMobile } from "./clientLicenseService.js";
 import {
+  clientDomainInclude,
   describeDaysLeft,
   DUE_DAYS,
   nairobiToday,
@@ -45,9 +46,7 @@ async function getDomainsToRemind(now: Date): Promise<ClientDomainWithDays[]> {
       renewalDate: { lte: lastDay },
       client: { status: { not: "archived" } },
     },
-    include: {
-      client: { select: { id: true, companyName: true, status: true } },
-    },
+    include: clientDomainInclude,
     orderBy: [{ renewalDate: "asc" }, { domainName: "asc" }],
   });
   return rows

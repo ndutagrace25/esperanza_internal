@@ -27,12 +27,21 @@ export type ClientDomainFilter = {
   status?: ClientDomainStatus | undefined;
 };
 
-const include = {
-  client: { select: { id: true, companyName: true, status: true } },
+export const clientDomainInclude = {
+  client: {
+    select: {
+      id: true,
+      companyName: true,
+      contactPerson: true,
+      phone: true,
+      alternatePhone: true,
+      status: true,
+    },
+  },
 } satisfies Prisma.ClientDomainInclude;
 
 type ClientDomainRow = Prisma.ClientDomainGetPayload<{
-  include: typeof include;
+  include: typeof clientDomainInclude;
 }>;
 export type ClientDomainWithDays = ClientDomainRow & {
   /** Negative once the renewal date has passed */
@@ -145,7 +154,7 @@ export async function findAll(
     prisma.clientDomain.count({ where }),
     prisma.clientDomain.findMany({
       where,
-      include,
+      include: clientDomainInclude,
       orderBy,
       skip: (page - 1) * limit,
       take: limit,
@@ -163,7 +172,7 @@ export async function findForExport(
 ): Promise<ClientDomainWithDays[]> {
   const rows = await prisma.clientDomain.findMany({
     where: buildWhere(filter),
-    include,
+    include: clientDomainInclude,
     orderBy,
   });
   return rows.map((row) => withDaysLeft(row));
@@ -176,7 +185,7 @@ export async function create(data: ClientDomainData, performedBy?: string) {
   const domain = await saveUnique(domainName, () =>
     prisma.clientDomain.create({
       data: { clientId, domainName, renewalDate },
-      include,
+      include: clientDomainInclude,
     })
   );
   await createLog({
@@ -196,7 +205,7 @@ export async function update(
 ) {
   const existing = await prisma.clientDomain.findUnique({
     where: { id },
-    include,
+    include: clientDomainInclude,
   });
   if (!existing) {
     throw new Error("Domain not found");
@@ -213,9 +222,13 @@ export async function update(
         domainName,
         renewalDate,
         // Renewed: reminders start again for the new date
-        ...(dateChanged && { lastReminderStage: null }),
+        ...(dateChanged && {
+          lastReminderStage: null,
+          lastClientSmsAt: null,
+          lastClientSmsAmount: null,
+        }),
       },
-      include,
+      include: clientDomainInclude,
     })
   );
   await createLog({

@@ -1,9 +1,6 @@
+import { PAYMENT_DETAILS } from "../config/company.js";
 import { prisma } from "../lib/prisma.js";
 import { sendSingleSms } from "./smsService.js";
-
-const COMPANY_NAME = "ESPERANZA DIGITAL SOLUTIONS LTD";
-const BANK_ACCOUNT = "2053858417";
-const PAYBILL = "303030";
 
 /**
  * Normalize Kenyan mobile to 254XXXXXXXXX for SMS API.
@@ -157,7 +154,7 @@ export async function sendPaymentReminders(now: Date = new Date()): Promise<{
 
     const message = `Dear ${customerName(
       client
-    )}, your monthly Ventura Prime ERP Software subscription is due for renewal on ${dueDateStr}.\nCompany name: ${COMPANY_NAME}\nBank account: ${BANK_ACCOUNT}\nPaybill: ${PAYBILL}\nAccount number: ${BANK_ACCOUNT}`;
+    )}, your monthly Ventura Prime ERP Software subscription is due for renewal on ${dueDateStr}.\n${PAYMENT_DETAILS}`;
 
     try {
       await sendSingleSms({ message, mobile });
@@ -297,7 +294,7 @@ export async function sendPaymentExtensionReminders(
       : "";
     const message = `Dear ${customerName(
       client
-    )}, your payment extension for Ventura Prime ERP Software is due on ${extensionDate}. Please ensure payment by then.\nCompany name: ${COMPANY_NAME}\nBank account: ${BANK_ACCOUNT}\nPaybill: ${PAYBILL}\nAccount number: ${BANK_ACCOUNT}`;
+    )}, your payment extension for Ventura Prime ERP Software is due on ${extensionDate}. Please ensure payment by then.\n${PAYMENT_DETAILS}`;
 
     try {
       await sendSingleSms({ message, mobile });

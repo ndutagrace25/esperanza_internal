@@ -19,6 +19,7 @@ import chequeLeafRoutes from "./chequeLeafRoutes.js";
 import analyticsRoutes from "./analyticsRoutes.js";
 import simaxisRevenueRoutes from "./simaxisRevenueRoutes.js";
 import clientDomainRoutes from "./clientDomainRoutes.js";
+import signedDocumentRoutes from "./signedDocumentRoutes.js";
 import standbyRoutes from "./standbyRoutes.js";
 import publicRoutes from "./publicRoutes.js";
 import salesAppRoutes from "./salesAppRoutes.js";
@@ -52,6 +53,7 @@ router.use("/cheque-leaves", authenticate, chequeLeafRoutes);
 router.use("/analytics", authenticate, analyticsRoutes);
 router.use("/simaxis-revenue", authenticate, simaxisRevenueRoutes);
 router.use("/client-domains", authenticate, clientDomainRoutes);
+router.use("/signed-documents", authenticate, signedDocumentRoutes);
 router.use("/standby", authenticate, standbyRoutes);
 
 export default router;

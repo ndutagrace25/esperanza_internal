@@ -1,10 +1,11 @@
 import { QuotationStatus } from "@prisma/client";
 import * as quotationService from "../services/quotationService.js";
 import { emailQuotation } from "../services/clientEmailService.js";
+import { uploadForQuotation } from "../services/signedDocumentService.js";
 import { generateQuotationPdf } from "../services/salesDocumentPdfService.js";
 import { handle, sendPdf } from "../utils/http.js";
 import { getParam } from "../utils/params.js";
-import { getPagination, getQueryString } from "../utils/query.js";
+import { getPagination, getQueryString, parseSigned } from "../utils/query.js";
 
 const parseStatus = (value: unknown) =>
   Object.values(QuotationStatus).find((s) => s === value);
@@ -15,6 +16,7 @@ export const getAll = handle(async (req, res) => {
       ...getPagination(req),
       search: getQueryString(req, "search"),
       status: parseStatus(getQueryString(req, "status")),
+      signed: parseSigned(getQueryString(req, "signed")),
     })
   );
 });
@@ -77,6 +79,18 @@ export const sendEmail = handle(async (req, res) => {
       req.employee?.id
     )
   );
+});
+
+export const uploadSigned = handle(async (req, res) => {
+  res
+    .status(201)
+    .json(
+      await uploadForQuotation(
+        getParam(req.params["id"]),
+        req.body,
+        req.employee?.id
+      )
+    );
 });
 
 export const downloadPdf = handle(async (req, res) => {

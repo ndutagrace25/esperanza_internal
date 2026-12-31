@@ -1,5 +1,6 @@
 import { prisma } from "../lib/prisma.js";
 import type { InvoiceStatus, Prisma } from "@prisma/client";
+import { signedDocumentsInclude } from "./signedDocumentService.js";
 import { createLog } from "./systemLogService.js";
 import {
   cleanText,
@@ -20,6 +21,8 @@ export type InvoiceListOptions = {
   limit: number;
   search?: string | undefined;
   status?: InvoiceStatus | undefined;
+  /** true = has a current signed copy; false = issued but still without one */
+  signed?: boolean | undefined;
 };
 
 const include = {
@@ -35,6 +38,7 @@ const include = {
   },
   createdBy: { select: { id: true, firstName: true, lastName: true } },
   items: { orderBy: { position: "asc" } },
+  signedDocuments: signedDocumentsInclude,
 } satisfies Prisma.InvoiceInclude;
 
 export type InvoiceWithRelations = Prisma.InvoiceGetPayload<{
@@ -42,10 +46,17 @@ export type InvoiceWithRelations = Prisma.InvoiceGetPayload<{
 }>;
 
 export async function findAll(options: InvoiceListOptions) {
-  const { page, limit, search, status } = options;
+  const { page, limit, search, status, signed } = options;
   const contains = search && { contains: search, mode: "insensitive" as const };
   const where: Prisma.InvoiceWhereInput = {
     ...(status && { status }),
+    ...(signed === true && {
+      signedDocuments: { some: { supersededAt: null } },
+    }),
+    ...(signed === false && {
+      status: "ISSUED" as const,
+      signedDocuments: { none: { supersededAt: null } },
+    }),
     ...(contains && {
       OR: [
         { invoiceNumber: contains },

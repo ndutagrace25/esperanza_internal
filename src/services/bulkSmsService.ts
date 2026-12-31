@@ -111,7 +111,9 @@ export function toValidKenyanMobile(phone: string): string | null {
   return mobile && /^254[17]\d{8}$/.test(mobile) ? mobile : null;
 }
 
-function isAdvantaSuccess(res: BulkSmsResponseItem): boolean {
+export function isAdvantaSuccess(
+  res: Pick<BulkSmsResponseItem, "response-code" | "respose-code">
+): boolean {
   const code = res["response-code"] ?? res["respose-code"];
   return Number(code) === 200;
 }

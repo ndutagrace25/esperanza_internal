@@ -90,6 +90,12 @@ export const env = {
   // Never commit it; the matching public key is built into the Ventura backend.
   LICENSE_PRIVATE_KEY: process.env["LICENSE_PRIVATE_KEY"] || "",
 
+  // Supabase storage (private bucket) for signed quotations and invoices.
+  // SUPABASE_KEY is the service role key: it gives full access, never expose it.
+  SUPABASE_URL: process.env["SUPABASE_URL"] || "",
+  SUPABASE_KEY: process.env["SUPABASE_KEY"] || "",
+  SUPABASE_BUCKET_NAME: process.env["SUPABASE_BUCKET_NAME"] || "",
+
   // Simaxis partner API: our share of their revenue and what they have paid us
   SIMAXIS_API_URL: process.env["SIMAXIS_API_URL"] || "",
   SIMAXIS_API_KEY: process.env["SIMAXIS_API_KEY"] || "",
