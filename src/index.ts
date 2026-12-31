@@ -9,6 +9,7 @@ import { startStandbyReminderCron } from "./jobs/standbyReminderCron.js";
 import { startSubscriptionExpiryAlertCron } from "./jobs/subscriptionExpiryAlertCron.js";
 import { startPendingSalesReminderCron } from "./jobs/pendingSalesReminderCron.js";
 import { startUnpaidCommissionReminderCron } from "./jobs/unpaidCommissionReminderCron.js";
+import { startClientDomainReminderCron } from "./jobs/clientDomainReminderCron.js";
 
 const app = express();
 
@@ -58,4 +59,6 @@ app.listen(env.PORT, () => {
   startPendingSalesReminderCron();
   // Unpaid commission reminder: 10th and 25th at 9:00 AM, SMS to directors
   startUnpaidCommissionReminderCron();
+  // Client domain renewals: daily at 9:00 AM, SMS to directors from 14 days before
+  startClientDomainReminderCron();
 });

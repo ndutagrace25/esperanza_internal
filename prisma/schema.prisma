@@ -118,6 +118,7 @@ model Client {
   convertedFrom   PotentialClient?
   quotations      Quotation[]
   invoices        Invoice[]
+  domains         ClientDomain[]
 
   @@map("clients")
   @@index([status])
@@ -858,4 +859,22 @@ model InvoiceItem {
 
   @@index([invoiceId])
   @@map("invoice_items")
+}
+
+/// A domain we look after for a client. Directors are reminded before it must be renewed.
+model ClientDomain {
+  id                String   @id @default(cuid())
+  clientId          String
+  client            Client   @relation(fields: [clientId], references: [id])
+  /// Lower case, without http:// or www.
+  domainName        String   @unique @map("domain_name")
+  renewalDate       DateTime @map("renewal_date") @db.Date
+  /// Last reminder sent for this renewal date, in days before it (-1 = after it passed)
+  lastReminderStage Int?     @map("last_reminder_stage")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([clientId])
+  @@index([renewalDate])
+  @@map("client_domains")
 }

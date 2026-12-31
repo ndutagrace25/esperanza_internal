@@ -1,24 +1,25 @@
 import PDFDocument from "pdfkit";
-import { existsSync } from "fs";
 import { Buffer } from "buffer";
-import { fileURLToPath } from "url";
 import { COMPANY } from "../config/company.js";
+import {
+  BOTTOM,
+  drawFooters,
+  drawLetterhead,
+  formatDate,
+  GREEN,
+  INK,
+  LEFT,
+  LINE,
+  MUTED,
+  PAGE_OPTIONS,
+  RIGHT,
+  SHADE,
+  TOP,
+  WIDTH,
+} from "../utils/companyPdf.js";
 import { drawRichText, parseRichText } from "../utils/richTextPdf.js";
 import type { QuotationWithRelations } from "./quotationService.js";
 import type { InvoiceWithRelations } from "./invoiceService.js";
-
-const INK = "#111827";
-const MUTED = "#6b7280";
-const LINE = "#e5e7eb";
-const SHADE = "#f9fafb";
-const GREEN = "#009a17"; // From the logo
-const AMBER = "#ffb900"; // From the logo
-
-const LEFT = 50;
-const RIGHT = 545;
-const WIDTH = RIGHT - LEFT;
-const TOP = 50;
-const BOTTOM = 770; // Content stops here; the footer sits below
 
 const COLUMNS = {
   number: { x: LEFT, width: 28, align: "left" },
@@ -28,6 +29,10 @@ const COLUMNS = {
   total: { x: LEFT + 395, width: 100, align: "right" },
 } as const;
 const CELL_PADDING = 8;
+
+const SIGNATURE_LINES = ["Name", "Signature", "Date"];
+const SIGNATURE_LINE_GAP = 30;
+const SIGNATURE_GUTTER = 35;
 
 type SalesDocument = {
   title: "QUOTATION" | "INVOICE";
@@ -47,16 +52,10 @@ type SalesDocument = {
   subtotals: Array<[label: string, amount: number]>;
   grandTotal: [label: string, amount: number];
   textSections: Array<{ heading: string; text: string | null }>;
+  /** What the client's signature means, e.g. "Accepted by" */
+  clientSignatureLabel: string;
   watermark?: string;
 };
-
-// Same relative location from src/services (dev) and dist/src/services (built)
-const logoPath = ["../../assets/logo.png", "../../../assets/logo.png"]
-  .map((path) => fileURLToPath(new URL(path, import.meta.url)))
-  .find((path) => existsSync(path));
-if (!logoPath) {
-  console.error("assets/logo.png not found: PDFs will show the company name");
-}
 
 function money(value: unknown): string {
   return Number(value).toLocaleString("en-US", {
@@ -65,21 +64,9 @@ function money(value: unknown): string {
   });
 }
 
-/** Document dates are stored as midnight UTC of the chosen day. */
-function formatDate(date: Date): string {
-  return date.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-}
-
 function renderPdf(content: SalesDocument): Promise<Buffer> {
   const doc = new PDFDocument({
-    size: "A4",
-    margins: { top: TOP, bottom: 841.89 - BOTTOM, left: LEFT, right: 50 },
-    bufferPages: true, // Page numbers and watermark are added at the end
+    ...PAGE_OPTIONS,
     info: { Title: `${content.title} ${content.number}`, Author: COMPANY.name },
   });
   const chunks: Buffer[] = [];
@@ -89,30 +76,7 @@ function renderPdf(content: SalesDocument): Promise<Buffer> {
     doc.on("error", reject);
   });
 
-  // Letterhead
-  if (logoPath) {
-    doc.image(logoPath, LEFT, 40, { height: 72 });
-  } else {
-    doc.font("Helvetica-Bold").fontSize(20).fillColor(INK);
-    doc.text(COMPANY.name, LEFT, 60, { lineBreak: false });
-  }
-  doc.font("Helvetica-Bold").fontSize(10).fillColor(INK);
-  doc.text(COMPANY.name, LEFT + 260, 48, { width: WIDTH - 260, align: "right" });
-  doc.font("Helvetica").fontSize(9).fillColor(MUTED);
-  for (const line of [COMPANY.address, COMPANY.phone, COMPANY.email]) {
-    doc.text(line, LEFT + 260, doc.y + 2, { width: WIDTH - 260, align: "right" });
-  }
-  doc.rect(LEFT, 126, WIDTH, 2.5).fill(GREEN);
-  doc.rect(LEFT, 126, 90, 2.5).fill(AMBER);
-
-  // Title
-  doc.font("Helvetica-Bold").fontSize(22).fillColor(INK);
-  doc.text(content.title, LEFT, 146, { characterSpacing: 1, lineBreak: false });
-  doc.font("Helvetica").fontSize(12).fillColor(MUTED);
-  doc.text(content.number, LEFT + 260, 153, {
-    width: WIDTH - 260,
-    align: "right",
-  });
+  drawLetterhead(doc, content.title, content.number);
 
   // Recipient (left) and document details (right)
   const blockTop = 190;
@@ -272,34 +236,44 @@ function renderPdf(content: SalesDocument): Promise<Buffer> {
     textSection(heading, text);
   }
 
-  // Footer and watermark on every page
-  const { count } = doc.bufferedPageRange();
-  for (let page = 0; page < count; page++) {
-    doc.switchToPage(page);
-    doc.page.margins.bottom = 0; // Otherwise writing down here adds a page
-    if (content.watermark) {
-      doc.save();
-      doc.rotate(-35, { origin: [297, 420] });
-      doc.font("Helvetica-Bold").fontSize(130).fillColor("#dc2626");
-      doc.fillOpacity(0.12);
-      doc.text(content.watermark, 0, 365, { width: 595, align: "center" });
-      doc.restore();
-    }
-    doc.moveTo(LEFT, 790).lineTo(RIGHT, 790).lineWidth(0.5).stroke(LINE);
-    doc.font("Helvetica").fontSize(8).fillColor(MUTED);
-    doc.text(
-      `${COMPANY.name}  |  ${COMPANY.phone}  |  ${COMPANY.email}`,
-      LEFT,
-      798,
-      { width: 380, lineBreak: false }
-    );
-    doc.text(`Page ${page + 1} of ${count}`, RIGHT - 100, 798, {
-      width: 100,
-      align: "right",
-      lineBreak: false,
-    });
+  // Signatures: side by side at the bottom of the last page, never split
+  const signatureWidth = (WIDTH - SIGNATURE_GUTTER) / 2;
+  const signers = [
+    { label: "For and on behalf of", name: COMPANY.name },
+    { label: content.clientSignatureLabel, name: content.recipient.name },
+  ];
+  doc.font("Helvetica-Bold").fontSize(10);
+  const signerNameHeight = Math.max(
+    ...signers.map(({ name }) =>
+      doc.heightOfString(name, { width: signatureWidth })
+    )
+  );
+  const signaturesHeight =
+    14 + signerNameHeight + SIGNATURE_LINES.length * SIGNATURE_LINE_GAP + 4;
+  if (y + signaturesHeight > BOTTOM) {
+    doc.addPage();
   }
+  const signaturesTop = BOTTOM - signaturesHeight;
+  signers.forEach(({ label, name }, index) => {
+    const x = LEFT + index * (signatureWidth + SIGNATURE_GUTTER);
+    doc.font("Helvetica-Bold").fontSize(8).fillColor(GREEN);
+    doc.text(label.toUpperCase(), x, signaturesTop, { characterSpacing: 0.5 });
+    doc.fontSize(10).fillColor(INK);
+    doc.text(name, x, signaturesTop + 14, { width: signatureWidth });
+    SIGNATURE_LINES.forEach((line, row) => {
+      const lineY =
+        signaturesTop + 14 + signerNameHeight + (row + 1) * SIGNATURE_LINE_GAP;
+      doc.font("Helvetica").fontSize(9).fillColor(MUTED);
+      doc.text(`${line}:`, x, lineY - 9, { lineBreak: false });
+      doc
+        .moveTo(x + 52, lineY)
+        .lineTo(x + signatureWidth, lineY)
+        .lineWidth(0.7)
+        .stroke(MUTED);
+    });
+  });
 
+  drawFooters(doc, content.watermark);
   doc.end();
   return result;
 }
@@ -343,6 +317,7 @@ export function generateQuotationPdf(
     subtotals: [],
     grandTotal: ["Total", total],
     textSections: [{ heading: "Terms and conditions", text: quotation.terms }],
+    clientSignatureLabel: "Accepted by",
   });
 }
 
@@ -388,6 +363,7 @@ export function generateInvoicePdf(
     ],
     grandTotal: ["Balance due", Math.max(0, total - paid)],
     textSections: [{ heading: "Payment details and notes", text: invoice.notes }],
+    clientSignatureLabel: "Received by",
     ...(invoice.status === "VOID" && { watermark: "VOID" }),
   });
 }
