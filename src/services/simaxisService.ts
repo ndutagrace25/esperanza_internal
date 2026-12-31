@@ -125,3 +125,70 @@ export const getEarnings = (params: {
 
 export const getPayments = (params: { page: string; limit: string }) =>
   get<SimaxisPayments>("/payments", params);
+
+export type SimaxisDay = {
+  /** YYYY-MM-DD, in Nairobi time */
+  date: string;
+  earned: number;
+  paid: number;
+};
+
+export type SimaxisByDay = { summary: SimaxisSummary; days: SimaxisDay[] };
+
+/** Every payment to us that still counts (voided ones left out). */
+async function getAllPayments(): Promise<SimaxisPayments["payments"]> {
+  const limit = 100;
+  const all: SimaxisPayments["payments"] = [];
+  for (let page = 1; ; page++) {
+    const result = await getPayments({
+      page: String(page),
+      limit: String(limit),
+    });
+    all.push(...result.payments);
+    if (result.payments.length === 0 || page * limit >= result.total) break;
+  }
+  return all.filter((payment) => payment.status !== "voided");
+}
+
+/** Earnings and payments per day since the start, for business analytics. */
+export async function getByDay(): Promise<SimaxisByDay> {
+  const summary = await getSummary();
+  const start = summary.earning_since.slice(0, 10);
+  const today = summary.as_of.slice(0, 10);
+
+  // Daily earnings can only be asked for up to 366 days at a time
+  const requests: Promise<SimaxisEarnings>[] = [];
+  const lastYear = Number(today.slice(0, 4));
+  for (let year = Number(start.slice(0, 4)); year <= lastYear; year++) {
+    const from = `${year}-01-01`;
+    const to = `${year}-12-31`;
+    requests.push(
+      getEarnings({
+        group: "daily",
+        from: from > start ? from : start,
+        to: to < today ? to : today,
+      })
+    );
+  }
+  const [payments, ...years] = await Promise.all([
+    getAllPayments(),
+    ...requests,
+  ]);
+
+  const days = new Map<string, SimaxisDay>();
+  const day = (date: string): SimaxisDay => {
+    const entry = days.get(date) ?? { date, earned: 0, paid: 0 };
+    days.set(date, entry);
+    return entry;
+  };
+  for (const { earnings } of years) {
+    for (const e of earnings) day(e.period).earned += e.earned;
+  }
+  for (const p of payments) {
+    day(p.payment_date.slice(0, 10)).paid += Number(p.amount);
+  }
+  return {
+    summary,
+    days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
+  };
+}

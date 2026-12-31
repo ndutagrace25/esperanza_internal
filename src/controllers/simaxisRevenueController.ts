@@ -19,6 +19,8 @@ function handle(load: (req: Request) => Promise<object>) {
 
 export const getSummary = handle(() => simaxisService.getSummary());
 
+export const getByDay = handle(() => simaxisService.getByDay());
+
 export const getEarnings = handle((req) =>
   simaxisService.getEarnings({
     group: getQueryString(req, "group"),
