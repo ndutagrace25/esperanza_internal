@@ -3,13 +3,15 @@ import { Prisma, type ChequeLeaf, type ChequeLeafStatus } from "@prisma/client";
 import { createLog } from "./systemLogService.js";
 
 export type CreateChequeLeafData = {
-  payee: string;
-  amount: number | string;
+  /** Payee and amount are required unless the leaf is unused */
+  payee?: string;
+  amount?: number | string;
   description?: string | null;
   chequeDate?: string | Date | null;
   /**
    * Record a leaf that was spoiled or voided before it was ever issued.
-   * A cancelled leaf may have an amount of 0.
+   * A cancelled leaf may have an amount of 0. An UNUSED leaf is still blank,
+   * so its other details are ignored.
    */
   status?: ChequeLeafStatus;
   cancelledReason?: string | null;
@@ -25,6 +27,10 @@ export type ChequeLeafListOptions = {
   limit?: number;
   search?: string;
   status?: ChequeLeafStatus;
+  /** Amount from this, inclusive. Unused leaves have no amount, so they never match. */
+  minAmount?: number;
+  /** Amount below this, so a cheque falls in only one of two adjoining ranges */
+  maxAmount?: number;
 };
 
 export type PaginatedResult<T> = {
@@ -82,6 +88,16 @@ function parseChequeDate(value: string | Date | null | undefined): Date | undefi
   return date;
 }
 
+/** What an unused leaf holds. Its amount is 0, so it adds nothing to any total. */
+const BLANK_LEAF = {
+  status: "UNUSED" as const,
+  payee: null,
+  amount: 0,
+  description: null,
+  cancelledReason: null,
+  cancelledAt: null,
+};
+
 async function getNextChequeNumber(
   tx: Prisma.TransactionClient | typeof prisma = prisma
 ): Promise<number> {
@@ -105,6 +121,13 @@ export async function findAll(options: ChequeLeafListOptions = {}) {
 
   const where: Prisma.ChequeLeafWhereInput = {
     ...(options.status && { status: options.status }),
+    ...((options.minAmount !== undefined || options.maxAmount !== undefined) && {
+      amount: {
+        ...(options.minAmount !== undefined && { gte: options.minAmount }),
+        ...(options.maxAmount !== undefined && { lt: options.maxAmount }),
+      },
+      NOT: { status: "UNUSED" as const },
+    }),
     ...(searchRaw && {
       OR: [
         { payee: { contains: searchRaw, mode: "insensitive" } },
@@ -123,7 +146,7 @@ export async function findAll(options: ChequeLeafListOptions = {}) {
       skip,
       take: limit,
     }),
-    options.status === "CANCELLED"
+    options.status && options.status !== "ISSUED"
       ? { _sum: { amount: null } }
       : prisma.chequeLeaf.aggregate({
           where: { ...where, status: "ISSUED" },
@@ -155,10 +178,12 @@ export async function getSummary() {
   });
   const issued = groups.find((g) => g.status === "ISSUED");
   const cancelled = groups.find((g) => g.status === "CANCELLED");
+  const unused = groups.find((g) => g.status === "UNUSED");
   return {
     issuedCount: issued?._count._all ?? 0,
     issuedAmount: issued?._sum.amount ?? new Prisma.Decimal(0),
     cancelledCount: cancelled?._count._all ?? 0,
+    unusedCount: unused?._count._all ?? 0,
   };
 }
 
@@ -173,18 +198,31 @@ export async function create(
   data: CreateChequeLeafData,
   performedBy?: string
 ): Promise<ChequeLeaf> {
-  if (!data.payee || !data.payee.trim()) {
-    throw new Error("Payee is required");
-  }
+  const isUnused = data.status === "UNUSED";
   const isCancelled = data.status === "CANCELLED";
-  if (data.status !== undefined && data.status !== "ISSUED" && !isCancelled) {
+  if (
+    data.status !== undefined &&
+    data.status !== "ISSUED" &&
+    !isCancelled &&
+    !isUnused
+  ) {
     throw new Error("Invalid cheque leaf status");
+  }
+  const payee = data.payee?.trim();
+  if (!isUnused && !payee) {
+    throw new Error("Payee is required");
   }
   if (isCancelled && !data.cancelledReason?.trim()) {
     throw new Error("A reason is required to cancel a cheque leaf");
   }
-  const amount = parseAmount(data.amount, { allowZero: isCancelled });
-  const chequeDate = parseChequeDate(data.chequeDate);
+  const details = isUnused
+    ? BLANK_LEAF
+    : {
+        payee: payee!,
+        amount: parseAmount(data.amount, { allowZero: isCancelled }),
+        description: data.description?.trim() || null,
+      };
+  const chequeDate = isUnused ? undefined : parseChequeDate(data.chequeDate);
 
   const chequeLeaf = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CHEQUE_NUMBER_LOCK_KEY})`;
@@ -192,9 +230,7 @@ export async function create(
     return tx.chequeLeaf.create({
       data: {
         chequeNumber,
-        payee: data.payee.trim(),
-        amount,
-        description: data.description?.trim() || null,
+        ...details,
         ...(chequeDate && { chequeDate }),
         ...(isCancelled && {
           status: "CANCELLED" as const,
@@ -217,6 +253,10 @@ export async function create(
   return chequeLeaf;
 }
 
+/**
+ * Edit an issued cheque. Editing an unused leaf fills it in and issues it, so then the
+ * payee, amount and date are all needed.
+ */
 export async function update(
   id: string,
   data: UpdateChequeLeafData,
@@ -231,6 +271,12 @@ export async function update(
   }
 
   const updateData: Prisma.ChequeLeafUpdateInput = {};
+  if (existing.status === "UNUSED") {
+    if (!data.payee?.trim()) throw new Error("Payee is required");
+    if (data.amount === undefined) throw new Error("Amount is required");
+    if (!data.chequeDate) throw new Error("Cheque date is required");
+    updateData.status = "ISSUED";
+  }
   if (data.payee !== undefined) {
     if (!data.payee.trim()) {
       throw new Error("Payee is required");
@@ -263,6 +309,40 @@ export async function update(
     ...(performedBy && { performedBy }),
     oldData: existing,
     newData: chequeLeaf,
+  });
+
+  return chequeLeaf;
+}
+
+/**
+ * Turn a leaf that was recorded as issued or cancelled into an unused one. Its details
+ * are cleared, so it no longer counts in any report; the system log keeps them.
+ */
+export async function markUnused(
+  id: string,
+  performedBy?: string
+): Promise<ChequeLeaf> {
+  const existing = await prisma.chequeLeaf.findUnique({ where: { id } });
+  if (!existing) {
+    throw new Error("Cheque leaf not found");
+  }
+  if (existing.status === "UNUSED") {
+    throw new Error("Cheque leaf is already unused");
+  }
+
+  const chequeLeaf = await prisma.chequeLeaf.update({
+    where: { id },
+    data: BLANK_LEAF,
+  });
+
+  await createLog({
+    action: "UPDATE",
+    entityType: "ChequeLeaf",
+    entityId: id,
+    ...(performedBy && { performedBy }),
+    oldData: existing,
+    newData: chequeLeaf,
+    metadata: { operation: "MARK_UNUSED" },
   });
 
   return chequeLeaf;

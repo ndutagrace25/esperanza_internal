@@ -10,7 +10,13 @@ function parseQueryParam(param: unknown): string | undefined {
   return undefined;
 }
 
-const STATUSES: ChequeLeafStatus[] = ["ISSUED", "CANCELLED"];
+function parseAmountParam(param: unknown): number | undefined {
+  const value = parseQueryParam(param);
+  const amount = value === undefined ? NaN : Number(value);
+  return Number.isFinite(amount) && amount >= 0 ? amount : undefined;
+}
+
+const STATUSES: ChequeLeafStatus[] = ["ISSUED", "CANCELLED", "UNUSED"];
 
 export async function getAll(req: Request, res: Response): Promise<void> {
   try {
@@ -23,12 +29,16 @@ export async function getAll(req: Request, res: Response): Promise<void> {
     const search = parseQueryParam(req.query["search"]);
     const statusRaw = parseQueryParam(req.query["status"]);
     const status = STATUSES.find((s) => s === statusRaw);
+    const minAmount = parseAmountParam(req.query["minAmount"]);
+    const maxAmount = parseAmountParam(req.query["maxAmount"]);
 
     const result = await chequeLeafService.findAll({
       ...(page !== undefined && !isNaN(page) && { page }),
       ...(limit !== undefined && !isNaN(limit) && { limit }),
       ...(search && { search }),
       ...(status && { status }),
+      ...(minAmount !== undefined && { minAmount }),
+      ...(maxAmount !== undefined && { maxAmount }),
     });
     res.json(result);
   } catch (error) {
@@ -127,6 +137,25 @@ export async function cancel(req: Request, res: Response): Promise<void> {
     console.error("Error cancelling cheque leaf:", error);
     const errorMessage =
       error instanceof Error ? error.message : "Failed to cancel cheque leaf";
+    res.status(400).json({ error: errorMessage });
+  }
+}
+
+export async function markUnused(req: Request, res: Response): Promise<void> {
+  try {
+    const id = getParam(req.params["id"]);
+    if (!id) {
+      res.status(400).json({ error: "Cheque leaf ID is required" });
+      return;
+    }
+
+    res.json(await chequeLeafService.markUnused(id, req.employee?.id));
+  } catch (error) {
+    console.error("Error marking cheque leaf as unused:", error);
+    const errorMessage =
+      error instanceof Error
+        ? error.message
+        : "Failed to mark cheque leaf as unused";
     res.status(400).json({ error: errorMessage });
   }
 }

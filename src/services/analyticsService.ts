@@ -211,6 +211,7 @@ export async function getReport(): Promise<AnalyticsReport> {
         COALESCE(SUM("amount") FILTER (WHERE "status" = 'ISSUED'::"ChequeLeafStatus"), 0) AS issued_amount,
         COUNT(*) FILTER (WHERE "status" = 'CANCELLED'::"ChequeLeafStatus")::bigint AS cancelled_count
       FROM "cheque_leaves"
+      WHERE "status" <> 'UNUSED'::"ChequeLeafStatus"
       GROUP BY 1, 2, 3
       ORDER BY 3
     `),

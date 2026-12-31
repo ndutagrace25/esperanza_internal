@@ -15,5 +15,10 @@ router.get("/:id", authorize("DIRECTOR"), chequeLeafController.getById);
 router.post("/", authorize("DIRECTOR"), chequeLeafController.create);
 router.patch("/:id", authorize("DIRECTOR"), chequeLeafController.update);
 router.post("/:id/cancel", authorize("DIRECTOR"), chequeLeafController.cancel);
+router.post(
+  "/:id/mark-unused",
+  authorize("DIRECTOR"),
+  chequeLeafController.markUnused
+);
 
 export default router;

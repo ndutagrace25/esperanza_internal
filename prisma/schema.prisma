@@ -663,6 +663,7 @@ enum PaymentMethod {
 enum ChequeLeafStatus {
   ISSUED
   CANCELLED
+  UNUSED // Skipped in the cheque book and still blank: no payee, amount 0
 }
 
 /// One cheque leaf written by the company. Numbers run 1, 2, 3... (shown as 000001)
@@ -670,7 +671,7 @@ enum ChequeLeafStatus {
 model ChequeLeaf {
   id              String           @id @default(cuid())
   chequeNumber    Int              @unique @map("cheque_number")
-  payee           String
+  payee           String? // Empty while the leaf is unused
   amount          Decimal          @db.Decimal(12, 2)
   description     String?
   chequeDate      DateTime         @default(now()) @map("cheque_date")
