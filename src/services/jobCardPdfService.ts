@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit";
 import { Buffer } from "buffer";
 import { prisma } from "../lib/prisma.js";
+import { COMPANY } from "../config/company.js";
 
 /**
  * Format date to "DD MMM YYYY" format
@@ -138,10 +139,10 @@ export async function generateJobCardPdf(jobCardId: string): Promise<Buffer> {
   doc.fontSize(10).font("Helvetica");
 
   const companyInfo = [
-    ["Company Name:", "Esperanza DS Ltd"],
-    ["Phone:", "+254708807403"],
-    ["Email:", "venturabsltd@gmail.com"],
-    ["Address:", "Nairobi, Kenya"],
+    ["Company Name:", COMPANY.name],
+    ["Phone:", COMPANY.phone],
+    ["Email:", COMPANY.email],
+    ["Address:", COMPANY.address],
   ];
 
   let currentY = sectionsY + 30;

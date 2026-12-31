@@ -376,7 +376,7 @@ function buildEmailText(summary: PendingSalesSummary, now: Date): string {
   ].join("\n");
 }
 
-async function getDirectors(): Promise<Recipient[]> {
+export async function getDirectors(): Promise<Recipient[]> {
   return prisma.employee.findMany({
     where: { status: "active", role: { name: "DIRECTOR" } },
     select: { firstName: true, email: true, phone: true },

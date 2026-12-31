@@ -236,12 +236,14 @@ type SaleWithRelations = {
 /**
  * Generate a unique sale number in the format SALE-YYYY-XXX
  */
-async function generateSaleNumber(): Promise<string> {
+export async function generateSaleNumber(
+  db: Prisma.TransactionClient = prisma
+): Promise<string> {
   const year = new Date().getFullYear();
   const prefix = `SALE-${year}-`;
 
   // Find the highest sale number for this year
-  const lastSale = await prisma.sale.findFirst({
+  const lastSale = await db.sale.findFirst({
     where: {
       saleNumber: {
         startsWith: prefix,

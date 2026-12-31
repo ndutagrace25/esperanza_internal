@@ -2,41 +2,53 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 
 /**
- * Business analytics for directors: month-by-month totals for clients,
+ * Business analytics for directors: day-by-day totals for clients,
  * expenses, revenue, cheque leaves and commissions. Dates are bucketed in Nairobi time.
- * Each list has one row per (year, month) that has data; the page adds them
- * up into years, quarters and so on.
+ * Each list has one row per day that has data; the page adds them
+ * up into months, quarters, years or any range of dates.
  */
 
 const TZ = "Africa/Nairobi";
 
-/** Postgres expression: the year and month of a UTC timestamp column, in Nairobi time */
-function yearMonth(column: string): Prisma.Sql {
+/** Postgres expression: the year, month and date of a UTC timestamp column, in Nairobi time */
+function dayParts(column: string): Prisma.Sql {
   const local = Prisma.raw(`(${column} AT TIME ZONE 'UTC' AT TIME ZONE '${TZ}')`);
-  return Prisma.sql`EXTRACT(YEAR FROM ${local})::int AS year, EXTRACT(MONTH FROM ${local})::int AS month`;
+  return Prisma.sql`EXTRACT(YEAR FROM ${local})::int AS year, EXTRACT(MONTH FROM ${local})::int AS month, TO_CHAR(${local}, 'YYYY-MM-DD') AS date`;
 }
 
-export type MonthCount = { year: number; month: number; count: number };
-
-export type MonthAmount = {
+export type DayCount = {
   year: number;
   month: number;
+  /** YYYY-MM-DD, in Nairobi time */
+  date: string;
+  count: number;
+};
+
+export type DayAmount = {
+  year: number;
+  month: number;
+  /** YYYY-MM-DD, in Nairobi time */
+  date: string;
   count: number;
   amount: string;
 };
 
-export type ExpenseMonth = {
+export type ExpenseDay = {
   year: number;
   month: number;
+  /** YYYY-MM-DD, in Nairobi time */
+  date: string;
   category: string;
   count: number;
   amount: string;
   paid: string;
 };
 
-export type ChequeMonth = {
+export type ChequeDay = {
   year: number;
   month: number;
+  /** YYYY-MM-DD, in Nairobi time */
+  date: string;
   issuedCount: number;
   issuedAmount: string;
   cancelledCount: number;
@@ -59,20 +71,20 @@ export type CommissionEntry = {
 
 export type AnalyticsReport = {
   /** New clients, by the date they were added (archived clients left out) */
-  clients: MonthCount[];
+  clients: DayCount[];
   /**
    * Clients who left: a client whose sale was cancelled and who has no other
    * live sale. Counted once, in the month of their latest cancellation.
    */
-  clientsLeft: MonthCount[];
+  clientsLeft: DayCount[];
   /** Approved expenses (incl. partly paid and paid), by expense date */
-  expenses: ExpenseMonth[];
+  expenses: ExpenseDay[];
   /** Money received: paid installments, by payment date */
-  revenueCollected: MonthAmount[];
+  revenueCollected: DayAmount[];
   /** Value of sales made (not draft or cancelled), by sale date */
-  salesMade: MonthAmount[];
+  salesMade: DayAmount[];
   /** Cheque leaves, by cheque date */
-  chequeLeaves: ChequeMonth[];
+  chequeLeaves: ChequeDay[];
   /** Commissions given out, newest first */
   commissions: CommissionEntry[];
 };
@@ -83,12 +95,19 @@ export type AnalyticsReport = {
  */
 const COMMISSION_WORD = "\\mcommissions?\\M";
 
-type RawAmountRow = { year: number; month: number; count: bigint; amount: unknown };
+type RawAmountRow = {
+  year: number;
+  month: number;
+  date: string;
+  count: bigint;
+  amount: unknown;
+};
 
-function toAmountRows(rows: RawAmountRow[]): MonthAmount[] {
+function toAmountRows(rows: RawAmountRow[]): DayAmount[] {
   return rows.map((r) => ({
     year: r.year,
     month: r.month,
+    date: r.date,
     count: Number(r.count),
     amount: String(r.amount ?? "0"),
   }));
@@ -96,16 +115,16 @@ function toAmountRows(rows: RawAmountRow[]): MonthAmount[] {
 
 export async function getReport(): Promise<AnalyticsReport> {
   const [clients, clientsLeft, expenses, collected, sales, cheques, commissions] = await Promise.all([
-    prisma.$queryRaw<{ year: number; month: number; count: bigint }[]>(Prisma.sql`
-      SELECT ${yearMonth(`"createdAt"`)}, COUNT(*)::bigint AS count
+    prisma.$queryRaw<{ year: number; month: number; date: string; count: bigint }[]>(Prisma.sql`
+      SELECT ${dayParts(`"createdAt"`)}, COUNT(*)::bigint AS count
       FROM "clients"
       WHERE "status" <> 'archived'::"ClientStatus"
-      GROUP BY 1, 2
-      ORDER BY 1, 2
+      GROUP BY 1, 2, 3
+      ORDER BY 3
     `),
     // A sale only becomes CANCELLED through "delete", which writes a DELETE
     // system log; that log's time is when the client left (updatedAt as fallback).
-    prisma.$queryRaw<{ year: number; month: number; count: bigint }[]>(Prisma.sql`
+    prisma.$queryRaw<{ year: number; month: number; date: string; count: bigint }[]>(Prisma.sql`
       WITH cancelled AS (
         SELECT s."clientId", COALESCE(l."at", s."updatedAt") AS "leftAt"
         FROM "sales" s
@@ -128,22 +147,23 @@ export async function getReport(): Promise<AnalyticsReport> {
         )
         GROUP BY c."clientId"
       )
-      SELECT ${yearMonth(`"leftAt"`)}, COUNT(*)::bigint AS count
+      SELECT ${dayParts(`"leftAt"`)}, COUNT(*)::bigint AS count
       FROM left_clients
-      GROUP BY 1, 2
-      ORDER BY 1, 2
+      GROUP BY 1, 2, 3
+      ORDER BY 3
     `),
     prisma.$queryRaw<
       {
         year: number;
         month: number;
+        date: string;
         category: string;
         count: bigint;
         amount: unknown;
         paid: unknown;
       }[]
     >(Prisma.sql`
-      SELECT ${yearMonth(`e."expenseDate"`)},
+      SELECT ${dayParts(`e."expenseDate"`)},
         c."name" AS category,
         COUNT(*)::bigint AS count,
         COALESCE(SUM(e."amount"), 0) AS amount,
@@ -155,43 +175,44 @@ export async function getReport(): Promise<AnalyticsReport> {
         'PARTIALLY_PAID'::"ExpenseStatus",
         'PAID'::"ExpenseStatus"
       )
-      GROUP BY 1, 2, 3
-      ORDER BY 1, 2, 3
+      GROUP BY 1, 2, 3, 4
+      ORDER BY 3, 4
     `),
     prisma.$queryRaw<RawAmountRow[]>(Prisma.sql`
-      SELECT ${yearMonth(`"paidAt"`)},
+      SELECT ${dayParts(`"paidAt"`)},
         COUNT(*)::bigint AS count,
         COALESCE(SUM("amount"), 0) AS amount
       FROM "sale_installments"
       WHERE "status" = 'PAID'::"InstallmentStatus"
-      GROUP BY 1, 2
-      ORDER BY 1, 2
+      GROUP BY 1, 2, 3
+      ORDER BY 3
     `),
     prisma.$queryRaw<RawAmountRow[]>(Prisma.sql`
-      SELECT ${yearMonth(`"saleDate"`)},
+      SELECT ${dayParts(`"saleDate"`)},
         COUNT(*)::bigint AS count,
         COALESCE(SUM("totalAmount"), 0) AS amount
       FROM "sales"
       WHERE "status" NOT IN ('DRAFT'::"SaleStatus", 'CANCELLED'::"SaleStatus")
-      GROUP BY 1, 2
-      ORDER BY 1, 2
+      GROUP BY 1, 2, 3
+      ORDER BY 3
     `),
     prisma.$queryRaw<
       {
         year: number;
         month: number;
+        date: string;
         issued_count: bigint;
         issued_amount: unknown;
         cancelled_count: bigint;
       }[]
     >(Prisma.sql`
-      SELECT ${yearMonth(`"cheque_date"`)},
+      SELECT ${dayParts(`"cheque_date"`)},
         COUNT(*) FILTER (WHERE "status" = 'ISSUED'::"ChequeLeafStatus")::bigint AS issued_count,
         COALESCE(SUM("amount") FILTER (WHERE "status" = 'ISSUED'::"ChequeLeafStatus"), 0) AS issued_amount,
         COUNT(*) FILTER (WHERE "status" = 'CANCELLED'::"ChequeLeafStatus")::bigint AS cancelled_count
       FROM "cheque_leaves"
-      GROUP BY 1, 2
-      ORDER BY 1, 2
+      GROUP BY 1, 2, 3
+      ORDER BY 3
     `),
     // Commissions were entered as a sale item or an expense before sales had
     // their own commission payments. A sale item is skipped when its sale also
@@ -233,8 +254,7 @@ export async function getReport(): Promise<AnalyticsReport> {
         WHERE e."status" IN ('PARTIALLY_PAID'::"ExpenseStatus", 'PAID'::"ExpenseStatus")
           AND (e."description" ~* ${COMMISSION_WORD} OR c."name" ~* ${COMMISSION_WORD})
       )
-      SELECT ${yearMonth(`"at"`)},
-        TO_CHAR("at" AT TIME ZONE 'UTC' AT TIME ZONE 'Africa/Nairobi', 'YYYY-MM-DD') AS date,
+      SELECT ${dayParts(`"at"`)},
         source, reference, name, amount
       FROM given
       ORDER BY "at" DESC
@@ -245,16 +265,19 @@ export async function getReport(): Promise<AnalyticsReport> {
     clients: clients.map((r) => ({
       year: r.year,
       month: r.month,
+      date: r.date,
       count: Number(r.count),
     })),
     clientsLeft: clientsLeft.map((r) => ({
       year: r.year,
       month: r.month,
+      date: r.date,
       count: Number(r.count),
     })),
     expenses: expenses.map((r) => ({
       year: r.year,
       month: r.month,
+      date: r.date,
       category: r.category,
       count: Number(r.count),
       amount: String(r.amount ?? "0"),
@@ -265,6 +288,7 @@ export async function getReport(): Promise<AnalyticsReport> {
     chequeLeaves: cheques.map((r) => ({
       year: r.year,
       month: r.month,
+      date: r.date,
       issuedCount: Number(r.issued_count),
       issuedAmount: String(r.issued_amount ?? "0"),
       cancelledCount: Number(r.cancelled_count),

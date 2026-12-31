@@ -67,6 +67,10 @@ export const env = {
   SMTP_USER: process.env["SMTP_USER"] || "",
   SMTP_PASS: process.env["SMTP_PASS"] || "",
   SMTP_FROM: process.env["SMTP_FROM"] || process.env["SMTP_USER"] || "",
+  // Quotations and invoices go to clients from their own mailbox
+  CLIENT_SMTP_USER: process.env["CLIENT_SMTP_USER"] || "",
+  CLIENT_SMTP_PASS: process.env["CLIENT_SMTP_PASS"] || "",
+  CLIENT_FROM_NAME: process.env["CLIENT_FROM_NAME"] || "ESPERANZA",
 
   // Optional API keys
   API_KEY: process.env["API_KEY"],

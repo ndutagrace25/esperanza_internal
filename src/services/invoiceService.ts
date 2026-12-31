@@ -1,0 +1,205 @@
+import { prisma } from "../lib/prisma.js";
+import type { InvoiceStatus, Prisma } from "@prisma/client";
+import { createLog } from "./systemLogService.js";
+import {
+  cleanText,
+  nextDocumentNumber,
+  parseDate,
+} from "../utils/salesDocuments.js";
+
+export type CreateInvoiceData = {
+  saleId?: string;
+  invoiceDate?: string;
+  dueDate?: string | null;
+  description?: string | null;
+  notes?: string | null;
+};
+
+export type InvoiceListOptions = {
+  page: number;
+  limit: number;
+  search?: string | undefined;
+  status?: InvoiceStatus | undefined;
+};
+
+const include = {
+  sale: {
+    select: {
+      id: true,
+      saleNumber: true,
+      status: true,
+      totalAmount: true,
+      paidAmount: true,
+      quotation: { select: { id: true, quotationNumber: true } },
+    },
+  },
+  createdBy: { select: { id: true, firstName: true, lastName: true } },
+  items: { orderBy: { position: "asc" } },
+} satisfies Prisma.InvoiceInclude;
+
+export type InvoiceWithRelations = Prisma.InvoiceGetPayload<{
+  include: typeof include;
+}>;
+
+export async function findAll(options: InvoiceListOptions) {
+  const { page, limit, search, status } = options;
+  const contains = search && { contains: search, mode: "insensitive" as const };
+  const where: Prisma.InvoiceWhereInput = {
+    ...(status && { status }),
+    ...(contains && {
+      OR: [
+        { invoiceNumber: contains },
+        { billToName: contains },
+        { sale: { saleNumber: contains } },
+        { items: { some: { name: contains } } },
+      ],
+    }),
+  };
+  const [total, data] = await Promise.all([
+    prisma.invoice.count({ where }),
+    prisma.invoice.findMany({
+      where,
+      include,
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+  ]);
+  return {
+    data,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+  };
+}
+
+export async function findById(
+  id: string
+): Promise<InvoiceWithRelations | null> {
+  return prisma.invoice.findUnique({ where: { id }, include });
+}
+
+/** Issue an invoice for a sale. A sale has at most one live invoice at a time. */
+export async function create(data: CreateInvoiceData, performedBy?: string) {
+  const saleId = data.saleId;
+  if (!saleId) {
+    throw new Error("Choose the sale to invoice");
+  }
+  const invoiceDate = parseDate(data.invoiceDate, "invoice date") ?? new Date();
+  const dueDate = parseDate(data.dueDate, "due date") ?? null;
+  if (dueDate && dueDate < invoiceDate) {
+    throw new Error("Due date cannot be before the invoice date");
+  }
+
+  const invoice = await prisma.$transaction(async (tx) => {
+    // Row lock: two clicks at once must not bill the sale twice
+    await tx.$queryRaw`SELECT "id" FROM "sales" WHERE "id" = ${saleId} FOR UPDATE`;
+    const sale = await tx.sale.findUnique({
+      where: { id: saleId },
+      include: {
+        client: true,
+        items: {
+          include: { product: { select: { name: true } } },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        },
+        invoices: { where: { status: "ISSUED" } },
+        quotation: { include: { items: { orderBy: { position: "asc" } } } },
+      },
+    });
+    if (!sale) {
+      throw new Error("Sale not found");
+    }
+    if (sale.status === "CANCELLED") {
+      throw new Error("A cancelled sale cannot be invoiced");
+    }
+    if (sale.items.length === 0) {
+      throw new Error("This sale has no items to invoice");
+    }
+    const live = sale.invoices[0];
+    if (live) {
+      throw new Error(
+        `This sale already has invoice ${live.invoiceNumber}. Void it first to issue a new one.`
+      );
+    }
+
+    // Carry over the line details written on the quotation, matched by product
+    const quotedLines = [...(sale.quotation?.items ?? [])];
+    const { client } = sale;
+    return tx.invoice.create({
+      data: {
+        invoiceNumber: await nextDocumentNumber(tx, "INV"),
+        saleId,
+        clientId: client.id,
+        invoiceDate,
+        dueDate,
+        billToName: client.companyName,
+        billToContact: client.contactPerson,
+        billToEmail: client.email,
+        billToPhone: client.phone,
+        billToAddress:
+          [client.address, client.city].filter(Boolean).join(", ") || null,
+        billToTaxId: client.taxId,
+        description: cleanText(data.description),
+        notes: cleanText(data.notes),
+        totalAmount: sale.totalAmount,
+        createdById: performedBy ?? null,
+        items: {
+          create: sale.items.map((item, position) => {
+            const match = quotedLines.findIndex(
+              (q) => q.productId === item.productId
+            );
+            const quoted =
+              match >= 0 ? quotedLines.splice(match, 1)[0] : undefined;
+            return {
+              name: item.product.name,
+              description: quoted?.description ?? null,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+              totalPrice: item.totalPrice,
+              position,
+            };
+          }),
+        },
+      },
+      include,
+    });
+  });
+  await createLog({
+    action: "CREATE",
+    entityType: "Invoice",
+    entityId: invoice.id,
+    performedBy,
+    newData: invoice,
+  });
+  return invoice;
+}
+
+/** Void an invoice raised in error. It keeps its number so the sequence has no gaps. */
+export async function voidInvoice(
+  id: string,
+  reason: unknown,
+  performedBy?: string
+) {
+  const voidReason = cleanText(reason);
+  if (!voidReason) {
+    throw new Error("A reason is required to void an invoice");
+  }
+  const { count } = await prisma.invoice.updateMany({
+    where: { id, status: "ISSUED" },
+    data: { status: "VOID", voidReason, voidedAt: new Date() },
+  });
+  const invoice = await findById(id);
+  if (!invoice) {
+    throw new Error("Invoice not found");
+  }
+  if (count === 0) {
+    throw new Error("Invoice is already void");
+  }
+  await createLog({
+    action: "UPDATE",
+    entityType: "Invoice",
+    entityId: id,
+    performedBy,
+    newData: invoice,
+    metadata: { operation: "VOID" },
+  });
+  return invoice;
+}

@@ -53,6 +53,9 @@ model Employee {
   standbyWeekends         StandbyWeekend[] @relation("StandbyWeekendAssigned")
   standbyWeekendsOriginal StandbyWeekend[] @relation("StandbyWeekendOriginal")
   standbyWeekendsChanged  StandbyWeekend[] @relation("StandbyWeekendChangedBy")
+  potentialClientsCreated PotentialClient[] @relation("PotentialClientsCreated")
+  quotationsCreated Quotation[] @relation("QuotationsCreated")
+  invoicesCreated Invoice[] @relation("InvoicesCreated")
 
   @@map("employees")
 }
@@ -112,6 +115,9 @@ model Client {
   sales           Sale[]
   integrations    ClientIntegration[]
   subscriptions   ClientSubscription[]
+  convertedFrom   PotentialClient?
+  quotations      Quotation[]
+  invoices        Invoice[]
 
   @@map("clients")
   @@index([status])
@@ -235,6 +241,7 @@ model Product {
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
   saleItems       SaleItem[]
+  quotationItems  QuotationItem[]
 
   @@map("products")
   @@index([categoryId])
@@ -419,6 +426,8 @@ model Sale {
   installments    SaleInstallment[]
   commissionPayments SaleCommissionPayment[]
   amountHistory   SaleAmountHistory[]
+  quotation       Quotation?          // Set when the sale came from an accepted quotation
+  invoices        Invoice[]
 
   @@index([clientId])
   @@index([saleDate])
@@ -708,4 +717,145 @@ model StandbyWeekend {
 
   @@map("standby_weekends")
   @@index([employeeId])
+}
+
+enum PotentialClientStatus {
+  ACTIVE
+  CONVERTED // Now a real client (see convertedClientId)
+  ARCHIVED
+}
+
+/// A lead we are quoting. Kept apart from clients so leads never reach client lists,
+/// reminders or bulk SMS until they are converted.
+model PotentialClient {
+  id                String                @id @default(cuid())
+  companyName       String                @map("company_name")
+  contactPerson     String?               @map("contact_person")
+  email             String?
+  phone             String?
+  address           String?
+  city              String?
+  taxId             String?               @map("tax_id")
+  notes             String?
+  status            PotentialClientStatus @default(ACTIVE)
+  convertedClientId String?               @unique @map("converted_client_id")
+  convertedClient   Client?               @relation(fields: [convertedClientId], references: [id])
+  convertedAt       DateTime?             @map("converted_at")
+  createdById       String?               @map("created_by_id")
+  createdBy         Employee?             @relation("PotentialClientsCreated", fields: [createdById], references: [id])
+  createdAt         DateTime              @default(now()) @map("created_at")
+  updatedAt         DateTime              @updatedAt @map("updated_at")
+  quotations        Quotation[]
+
+  @@index([status])
+  @@map("potential_clients")
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  DECLINED
+}
+
+/// A priced offer to a potential client (or an existing client). Once accepted it can be
+/// converted to a sale, after which it is read-only.
+model Quotation {
+  id                String           @id @default(cuid())
+  quotationNumber   String           @unique @map("quotation_number") // e.g. "QUO-2026-001"
+  potentialClientId String?          @map("potential_client_id")
+  potentialClient   PotentialClient? @relation(fields: [potentialClientId], references: [id])
+  /// Set for existing clients, and filled in when the potential client is converted
+  clientId          String?          @map("client_id")
+  client            Client?          @relation(fields: [clientId], references: [id])
+  status            QuotationStatus  @default(DRAFT)
+  quotationDate     DateTime         @default(now()) @map("quotation_date")
+  validUntil        DateTime?        @map("valid_until")
+  description       String? // Shown on the PDF: TipTap JSON, or plain text in older rows
+  terms             String? // Terms and conditions, same format as description
+  totalAmount       Decimal          @map("total_amount") @db.Decimal(10, 2) // Calculated from items
+  saleId            String?          @unique @map("sale_id")
+  sale              Sale?            @relation(fields: [saleId], references: [id])
+  createdById       String?          @map("created_by_id")
+  createdBy         Employee?        @relation("QuotationsCreated", fields: [createdById], references: [id])
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+  items             QuotationItem[]
+
+  @@index([potentialClientId])
+  @@index([clientId])
+  @@index([status])
+  @@map("quotations")
+}
+
+model QuotationItem {
+  id          String    @id @default(cuid())
+  quotationId String    @map("quotation_id")
+  quotation   Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  productId   String    @map("product_id")
+  product     Product   @relation(fields: [productId], references: [id])
+  description String? // Optional detail printed under the product name
+  quantity    Int
+  unitPrice   Decimal   @map("unit_price") @db.Decimal(10, 2)
+  totalPrice  Decimal   @map("total_price") @db.Decimal(10, 2)
+  position    Int // Line order on the document
+
+  @@index([quotationId])
+  @@index([productId])
+  @@map("quotation_items")
+}
+
+enum InvoiceStatus {
+  ISSUED
+  VOID
+}
+
+/// Invoice for a sale. Client details and lines are copied at issue time so an invoice
+/// already sent never changes; payments are read from the sale.
+model Invoice {
+  id            String        @id @default(cuid())
+  invoiceNumber String        @unique @map("invoice_number") // e.g. "INV-2026-001"
+  saleId        String        @map("sale_id")
+  sale          Sale          @relation(fields: [saleId], references: [id])
+  clientId      String        @map("client_id")
+  client        Client        @relation(fields: [clientId], references: [id])
+  status        InvoiceStatus @default(ISSUED)
+  invoiceDate   DateTime      @default(now()) @map("invoice_date")
+  dueDate       DateTime?     @map("due_date")
+  billToName    String        @map("bill_to_name")
+  billToContact String?       @map("bill_to_contact")
+  billToEmail   String?       @map("bill_to_email")
+  billToPhone   String?       @map("bill_to_phone")
+  billToAddress String?       @map("bill_to_address")
+  billToTaxId   String?       @map("bill_to_tax_id")
+  description   String?
+  notes         String? // Payment instructions / notes, shown on the PDF
+  totalAmount   Decimal       @map("total_amount") @db.Decimal(10, 2)
+  voidReason    String?       @map("void_reason")
+  voidedAt      DateTime?     @map("voided_at")
+  createdById   String?       @map("created_by_id")
+  createdBy     Employee?     @relation("InvoicesCreated", fields: [createdById], references: [id])
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+  items         InvoiceItem[]
+
+  @@index([saleId])
+  @@index([clientId])
+  @@index([status])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          String  @id @default(cuid())
+  invoiceId   String  @map("invoice_id")
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  quantity    Int
+  unitPrice   Decimal @map("unit_price") @db.Decimal(10, 2)
+  totalPrice  Decimal @map("total_price") @db.Decimal(10, 2)
+  position    Int
+
+  @@index([invoiceId])
+  @@map("invoice_items")
 }

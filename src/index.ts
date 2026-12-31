@@ -8,6 +8,7 @@ import { startSmsBalanceCron } from "./jobs/smsBalanceCron.js";
 import { startStandbyReminderCron } from "./jobs/standbyReminderCron.js";
 import { startSubscriptionExpiryAlertCron } from "./jobs/subscriptionExpiryAlertCron.js";
 import { startPendingSalesReminderCron } from "./jobs/pendingSalesReminderCron.js";
+import { startUnpaidCommissionReminderCron } from "./jobs/unpaidCommissionReminderCron.js";
 
 const app = express();
 
@@ -55,4 +56,6 @@ app.listen(env.PORT, () => {
   startSubscriptionExpiryAlertCron();
   // Pending sales reminder: 5th and 20th at 9:00 AM, SMS summary + email with CSV to directors
   startPendingSalesReminderCron();
+  // Unpaid commission reminder: 10th and 25th at 9:00 AM, SMS to directors
+  startUnpaidCommissionReminderCron();
 });
