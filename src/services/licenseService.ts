@@ -28,6 +28,10 @@ const AUTO_REBIND_AFTER_MS = 24 * 60 * 60 * 1000;
 //   keep theirs (flagged for review), capped this far ahead so a hand-edited
 //   date can't buy years.
 const MAX_ADOPTED_EXPIRY_MS = 400 * 24 * 60 * 60 * 1000;
+// A successful check-in clears the "another installation tried" warning once
+// that installation has been quiet this long. Servers check in every 6 hours,
+// so a copy that is still running keeps renewing the warning and stays visible.
+const CONFLICT_CLEAR_AFTER_MS = 12 * 60 * 60 * 1000;
 
 export type LicensePayload = {
   v: 1;
@@ -202,6 +206,13 @@ export async function checkIn(input: {
     }
   }
 
+  // Resolved: the other installation is the one now licensed, or it stopped trying
+  const conflictResolved =
+    sub.conflictInstallationId !== null &&
+    (sub.conflictInstallationId === installationId ||
+      sub.conflictAt === null ||
+      now - sub.conflictAt.getTime() > CONFLICT_CLEAR_AFTER_MS);
+
   const license = buildLicense(sub, installationId);
   await prisma.clientSubscription.update({
     where: { id: sub.id },
@@ -209,6 +220,7 @@ export async function checkIn(input: {
       ...extra,
       installationId,
       ...(keyMatches && { activationKey: null }), // one-time use
+      ...(conflictResolved && { conflictInstallationId: null, conflictAt: null }),
       licenseToken: license,
       licenseIssuedAt: new Date(),
       lastCheckInAt: new Date(),

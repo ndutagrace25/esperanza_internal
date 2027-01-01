@@ -54,6 +54,30 @@ function normalizeSubscriptionCode(code: string): string {
   return code.trim().replace(/^\/?company\/update\/?/i, "");
 }
 
+/**
+ * Licence check-ins and the app's server lookup find a subscription by company
+ * code alone, so two subscriptions must never share one. (Ventura numbers
+ * companies per database, so two hotels set up in the same month can get the
+ * same code.)
+ */
+async function assertCodeAvailable(code: string, excludeId?: string): Promise<void> {
+  if (!code) {
+    throw new Error("Subscription company code is required");
+  }
+  const taken = await prisma.clientSubscription.findFirst({
+    where: {
+      code: { equals: code, mode: "insensitive" },
+      ...(excludeId && { id: { not: excludeId } }),
+    },
+    select: { client: { select: { companyName: true } } },
+  });
+  if (taken) {
+    throw new Error(
+      `Company code ${code} is already used by ${taken.client.companyName}. Each subscription needs its own code.`
+    );
+  }
+}
+
 function buildCompanyUpdateUrl(apiBaseUrl: string, code: string): string {
   const base = normalizeApiBaseUrl(apiBaseUrl);
   const companyCode = normalizeSubscriptionCode(code);
@@ -274,6 +298,7 @@ export async function create(
 
   const code = normalizeSubscriptionCode(data.code);
   const apiBaseUrl = normalizeApiBaseUrl(data.apiBaseUrl);
+  await assertCodeAvailable(code);
 
   await pushLicenseExpiryBestEffort({ apiBaseUrl, code }, data.expiryDate);
 
@@ -327,7 +352,14 @@ export async function update(
 
   const updateData: Prisma.ClientSubscriptionUpdateInput = {};
   if (data.clientId != null) updateData.client = { connect: { id: data.clientId } };
-  if (data.code != null) updateData.code = normalizeSubscriptionCode(data.code);
+  if (data.code != null) {
+    const code = normalizeSubscriptionCode(data.code);
+    // Only when it changes, so an existing duplicate can still be edited
+    if (code !== existing.code) {
+      await assertCodeAvailable(code, id);
+      updateData.code = code;
+    }
+  }
   if (data.apiBaseUrl != null) {
     updateData.apiBaseUrl = normalizeApiBaseUrl(data.apiBaseUrl);
   }
