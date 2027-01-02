@@ -236,7 +236,8 @@ function renderPdf(content: SalesDocument): Promise<Buffer> {
     textSection(heading, text);
   }
 
-  // Signatures: side by side at the bottom of the last page, never split
+  // Signatures: side by side and never split. At the bottom of a one-page document;
+  // on later pages straight after the content, so they are not left below a blank page
   const signatureWidth = (WIDTH - SIGNATURE_GUTTER) / 2;
   const signers = [
     { label: "For and on behalf of", name: COMPANY.name },
@@ -252,8 +253,10 @@ function renderPdf(content: SalesDocument): Promise<Buffer> {
     14 + signerNameHeight + SIGNATURE_LINES.length * SIGNATURE_LINE_GAP + 4;
   if (y + signaturesHeight > BOTTOM) {
     doc.addPage();
+    y = TOP;
   }
-  const signaturesTop = BOTTOM - signaturesHeight;
+  const isOnePage = doc.bufferedPageRange().count === 1;
+  const signaturesTop = isOnePage ? BOTTOM - signaturesHeight : y;
   signers.forEach(({ label, name }, index) => {
     const x = LEFT + index * (signatureWidth + SIGNATURE_GUTTER);
     doc.font("Helvetica-Bold").fontSize(8).fillColor(GREEN);
