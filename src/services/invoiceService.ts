@@ -16,6 +16,9 @@ export type CreateInvoiceData = {
   notes?: string | null;
 };
 
+/** Left out = unchanged, null = cleared */
+export type UpdateInvoiceData = { description?: unknown; dueDate?: unknown };
+
 export type InvoiceListOptions = {
   page: number;
   limit: number;
@@ -213,18 +216,20 @@ export async function create(data: CreateInvoiceData, performedBy?: string) {
 }
 
 /**
- * Correct the description of an issued invoice. Client details follow the
+ * Correct the description or due date of an issued invoice. Client details follow the
  * client record; to change amounts, void the invoice and issue a new one.
  */
-export async function updateDescription(
+export async function update(
   id: string,
-  value: unknown,
+  data: UpdateInvoiceData,
   performedBy?: string
 ) {
-  if (value !== null && typeof value !== "string") {
+  const { description: text } = data;
+  if (text !== undefined && text !== null && typeof text !== "string") {
     throw new Error("Description must be text");
   }
-  const description = cleanText(value);
+  const newDescription = text === undefined ? undefined : cleanText(text);
+  const newDueDate = parseDate(data.dueDate, "due date");
 
   const { existing, invoice } = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "invoices" WHERE "id" = ${id} FOR UPDATE`;
@@ -235,14 +240,23 @@ export async function updateDescription(
     if (existing.status === "VOID") {
       throw new Error("A void invoice cannot be edited");
     }
-    if (existing.description === description) {
+    const description =
+      newDescription === undefined ? existing.description : newDescription;
+    const dueDate = newDueDate === undefined ? existing.dueDate : newDueDate;
+    const dueDateChanged = dueDate?.getTime() !== existing.dueDate?.getTime();
+    if (description === existing.description && !dueDateChanged) {
       return { existing, invoice: existing };
+    }
+    // Whole days: an invoice date can carry a time
+    const day = (date: Date) => date.toISOString().slice(0, 10);
+    if (dueDateChanged && dueDate && day(dueDate) < day(existing.invoiceDate)) {
+      throw new Error("Due date cannot be before the invoice date");
     }
     // The client signed the old version, not this one
     await supersede(tx, { invoiceId: id });
     const invoice = await tx.invoice.update({
       where: { id },
-      data: { description },
+      data: { description, dueDate },
       include,
     });
     return { existing, invoice };

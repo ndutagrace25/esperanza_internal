@@ -10,7 +10,7 @@ router.use(authorize("DIRECTOR"));
 
 router.get("/", invoiceController.getAll);
 router.post("/", invoiceController.create);
-router.patch("/:id", invoiceController.updateDescription);
+router.patch("/:id", invoiceController.update);
 router.get("/:id/pdf", invoiceController.downloadPdf);
 router.post("/:id/email", invoiceController.sendEmail);
 router.post("/:id/signed-document", fileBody, invoiceController.uploadSigned);
