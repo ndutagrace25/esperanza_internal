@@ -1,5 +1,5 @@
 import { prisma } from "../lib/prisma.js";
-import type { InvoiceStatus, Prisma } from "@prisma/client";
+import type { Client, InvoiceStatus, Prisma } from "@prisma/client";
 import { signedDocumentsInclude, supersede } from "./signedDocumentService.js";
 import { createLog } from "./systemLogService.js";
 import {
@@ -26,6 +26,17 @@ export type InvoiceListOptions = {
 };
 
 const include = {
+  client: {
+    select: {
+      companyName: true,
+      contactPerson: true,
+      email: true,
+      phone: true,
+      address: true,
+      city: true,
+      taxId: true,
+    },
+  },
   sale: {
     select: {
       id: true,
@@ -41,9 +52,31 @@ const include = {
   signedDocuments: signedDocumentsInclude,
 } satisfies Prisma.InvoiceInclude;
 
-export type InvoiceWithRelations = Prisma.InvoiceGetPayload<{
-  include: typeof include;
-}>;
+type InvoiceRecord = Prisma.InvoiceGetPayload<{ include: typeof include }>;
+
+export type InvoiceWithRelations = Omit<InvoiceRecord, "client">;
+
+function billTo(
+  client: Pick<Client, keyof typeof include.client.select>
+) {
+  return {
+    billToName: client.companyName,
+    billToContact: client.contactPerson,
+    billToEmail: client.email,
+    billToPhone: client.phone,
+    billToAddress:
+      [client.address, client.city].filter(Boolean).join(", ") || null,
+    billToTaxId: client.taxId,
+  };
+}
+
+/**
+ * An issued invoice shows the client's details as they are now, so corrections to the
+ * client reach it. A void one keeps the details it had when it was voided.
+ */
+function withBillTo({ client, ...invoice }: InvoiceRecord): InvoiceWithRelations {
+  return invoice.status === "VOID" ? invoice : { ...invoice, ...billTo(client) };
+}
 
 export async function findAll(options: InvoiceListOptions) {
   const { page, limit, search, status, signed } = options;
@@ -60,7 +93,8 @@ export async function findAll(options: InvoiceListOptions) {
     ...(contains && {
       OR: [
         { invoiceNumber: contains },
-        { billToName: contains },
+        { status: "VOID" as const, billToName: contains },
+        { status: "ISSUED" as const, client: { companyName: contains } },
         { sale: { saleNumber: contains } },
         { items: { some: { name: contains } } },
       ],
@@ -77,7 +111,7 @@ export async function findAll(options: InvoiceListOptions) {
     }),
   ]);
   return {
-    data,
+    data: data.map(withBillTo),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   };
 }
@@ -85,7 +119,8 @@ export async function findAll(options: InvoiceListOptions) {
 export async function findById(
   id: string
 ): Promise<InvoiceWithRelations | null> {
-  return prisma.invoice.findUnique({ where: { id }, include });
+  const invoice = await prisma.invoice.findUnique({ where: { id }, include });
+  return invoice && withBillTo(invoice);
 }
 
 /** Issue an invoice for a sale. A sale has at most one live invoice at a time. */
@@ -100,7 +135,7 @@ export async function create(data: CreateInvoiceData, performedBy?: string) {
     throw new Error("Due date cannot be before the invoice date");
   }
 
-  const invoice = await prisma.$transaction(async (tx) => {
+  const created = await prisma.$transaction(async (tx) => {
     // Row lock: two clicks at once must not bill the sale twice
     await tx.$queryRaw`SELECT "id" FROM "sales" WHERE "id" = ${saleId} FOR UPDATE`;
     const sale = await tx.sale.findUnique({
@@ -133,21 +168,14 @@ export async function create(data: CreateInvoiceData, performedBy?: string) {
 
     // Carry over the line details written on the quotation, matched by product
     const quotedLines = [...(sale.quotation?.items ?? [])];
-    const { client } = sale;
     return tx.invoice.create({
       data: {
         invoiceNumber: await nextDocumentNumber(tx, "INV"),
         saleId,
-        clientId: client.id,
+        clientId: sale.client.id,
         invoiceDate,
         dueDate,
-        billToName: client.companyName,
-        billToContact: client.contactPerson,
-        billToEmail: client.email,
-        billToPhone: client.phone,
-        billToAddress:
-          [client.address, client.city].filter(Boolean).join(", ") || null,
-        billToTaxId: client.taxId,
+        ...billTo(sale.client),
         description: cleanText(data.description),
         notes: cleanText(data.notes),
         totalAmount: sale.totalAmount,
@@ -173,6 +201,7 @@ export async function create(data: CreateInvoiceData, performedBy?: string) {
       include,
     });
   });
+  const invoice = withBillTo(created);
   await createLog({
     action: "CREATE",
     entityType: "Invoice",
@@ -184,8 +213,8 @@ export async function create(data: CreateInvoiceData, performedBy?: string) {
 }
 
 /**
- * Correct the description of an issued invoice. Everything else stays as issued: to
- * change amounts or client details, void the invoice and issue a new one.
+ * Correct the description of an issued invoice. Client details follow the
+ * client record; to change amounts, void the invoice and issue a new one.
  */
 export async function updateDescription(
   id: string,
@@ -224,11 +253,11 @@ export async function updateDescription(
       entityType: "Invoice",
       entityId: id,
       performedBy,
-      oldData: existing,
-      newData: invoice,
+      oldData: withBillTo(existing),
+      newData: withBillTo(invoice),
     });
   }
-  return invoice;
+  return withBillTo(invoice);
 }
 
 /** Void an invoice raised in error. It keeps its number so the sequence has no gaps. */
@@ -241,9 +270,18 @@ export async function voidInvoice(
   if (!voidReason) {
     throw new Error("A reason is required to void an invoice");
   }
+  const current = await prisma.invoice.findUnique({ where: { id }, include });
+  if (!current) {
+    throw new Error("Invoice not found");
+  }
   const { count } = await prisma.invoice.updateMany({
     where: { id, status: "ISSUED" },
-    data: { status: "VOID", voidReason, voidedAt: new Date() },
+    data: {
+      ...billTo(current.client),
+      status: "VOID",
+      voidReason,
+      voidedAt: new Date(),
+    },
   });
   const invoice = await findById(id);
   if (!invoice) {
