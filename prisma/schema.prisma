@@ -814,8 +814,8 @@ enum InvoiceStatus {
   VOID
 }
 
-/// Invoice for a sale. Client details and lines are copied at issue time so an invoice
-/// already sent never changes; payments are read from the sale.
+/// Invoice for a sale. Client details and lines are copied at issue time and never change
+/// after that; only the description can be corrected. Payments are read from the sale.
 model Invoice {
   id            String        @id @default(cuid())
   invoiceNumber String        @unique @map("invoice_number") // e.g. "INV-2026-001"
@@ -896,7 +896,7 @@ model SignedDocument {
   invoice      Invoice?   @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
   storagePath  String     @unique @map("storage_path")
   contentType  String     @map("content_type")
-  /// Set when replaced, or when the quotation was edited after signing
+  /// Set when replaced, or when the document was edited after signing
   supersededAt DateTime?  @map("superseded_at")
   uploadedById String?    @map("uploaded_by_id")
   uploadedBy   Employee?  @relation(fields: [uploadedById], references: [id])

@@ -1,6 +1,6 @@
 import { prisma } from "../lib/prisma.js";
 import type { InvoiceStatus, Prisma } from "@prisma/client";
-import { signedDocumentsInclude } from "./signedDocumentService.js";
+import { signedDocumentsInclude, supersede } from "./signedDocumentService.js";
 import { createLog } from "./systemLogService.js";
 import {
   cleanText,
@@ -180,6 +180,54 @@ export async function create(data: CreateInvoiceData, performedBy?: string) {
     performedBy,
     newData: invoice,
   });
+  return invoice;
+}
+
+/**
+ * Correct the description of an issued invoice. Everything else stays as issued: to
+ * change amounts or client details, void the invoice and issue a new one.
+ */
+export async function updateDescription(
+  id: string,
+  value: unknown,
+  performedBy?: string
+) {
+  if (value !== null && typeof value !== "string") {
+    throw new Error("Description must be text");
+  }
+  const description = cleanText(value);
+
+  const { existing, invoice } = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "invoices" WHERE "id" = ${id} FOR UPDATE`;
+    const existing = await tx.invoice.findUnique({ where: { id }, include });
+    if (!existing) {
+      throw new Error("Invoice not found");
+    }
+    if (existing.status === "VOID") {
+      throw new Error("A void invoice cannot be edited");
+    }
+    if (existing.description === description) {
+      return { existing, invoice: existing };
+    }
+    // The client signed the old version, not this one
+    await supersede(tx, { invoiceId: id });
+    const invoice = await tx.invoice.update({
+      where: { id },
+      data: { description },
+      include,
+    });
+    return { existing, invoice };
+  });
+  if (invoice !== existing) {
+    await createLog({
+      action: "UPDATE",
+      entityType: "Invoice",
+      entityId: id,
+      performedBy,
+      oldData: existing,
+      newData: invoice,
+    });
+  }
   return invoice;
 }
 

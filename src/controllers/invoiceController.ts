@@ -25,6 +25,16 @@ export const create = handle(async (req, res) => {
     .json(await invoiceService.create(req.body ?? {}, req.employee?.id));
 });
 
+export const updateDescription = handle(async (req, res) => {
+  res.json(
+    await invoiceService.updateDescription(
+      getParam(req.params["id"]),
+      req.body?.description,
+      req.employee?.id
+    )
+  );
+});
+
 export const voidInvoice = handle(async (req, res) => {
   res.json(
     await invoiceService.voidInvoice(

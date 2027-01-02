@@ -11,7 +11,7 @@ import { createLog } from "./systemLogService.js";
 
 /**
  * Signed copies of quotations and invoices. The newest one counts; a copy is superseded,
- * not deleted, when it is replaced or when the quotation it was signed for is edited.
+ * not deleted, when it is replaced or when the document it was signed for is edited.
  */
 
 const LINK_SECONDS = 5 * 60;
@@ -136,6 +136,11 @@ export async function uploadForInvoice(
       const current = await tx.invoice.findUniqueOrThrow({ where: { id } });
       if (current.status === "VOID") {
         throw new Error("A void invoice cannot have a signed copy added");
+      }
+      if (current.updatedAt.getTime() !== invoice.updatedAt.getTime()) {
+        throw new Error(
+          "This invoice was changed during the upload. Check it and try again."
+        );
       }
       await supersede(tx, { invoiceId: id });
       return tx.signedDocument.create({
