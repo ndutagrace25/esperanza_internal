@@ -43,6 +43,16 @@ export function formatDate(date: Date): string {
   });
 }
 
+/** Payments can carry a time, so their day is the one in Kenya. */
+export function formatPaymentDate(date: Date): string {
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Africa/Nairobi",
+  });
+}
+
 /** Logo, company details and title on the first page. Content starts at y = 190. */
 export function drawLetterhead(
   doc: InstanceType<typeof PDFDocument>,

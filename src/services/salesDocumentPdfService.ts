@@ -6,6 +6,7 @@ import {
   drawFooters,
   drawLetterhead,
   formatDate,
+  formatPaymentDate,
   GREEN,
   INK,
   LEFT,
@@ -51,6 +52,8 @@ type SalesDocument = {
   /** Shown above the highlighted final row */
   subtotals: Array<[label: string, amount: number]>;
   grandTotal: [label: string, amount: number];
+  /** Payments received so far, oldest first */
+  payments?: Array<{ date: string; amount: unknown }>;
   textSections: Array<{ heading: string; text: string | null }>;
   /** What the client's signature means, e.g. "Accepted by" */
   clientSignatureLabel: string;
@@ -232,6 +235,42 @@ function renderPdf(content: SalesDocument): Promise<Buffer> {
   });
   y += 52;
 
+  // Payment breakdown: the heading stays with its first row
+  const PAYMENT_ROW = 22;
+  const paymentHeader = (heading: string): void => {
+    doc.font("Helvetica-Bold").fontSize(8).fillColor(GREEN);
+    doc.text(heading, LEFT, y, { characterSpacing: 0.5 });
+    y += 16;
+    doc.rect(LEFT, y, WIDTH, PAYMENT_ROW).fill(SHADE);
+    doc.font("Helvetica-Bold").fontSize(9).fillColor(INK);
+    cell("#", "number", y + 7);
+    cell("Date paid", "item", y + 7);
+    cell("Amount paid (KES)", "total", y + 7);
+    y += PAYMENT_ROW;
+  };
+  const payments = content.payments ?? [];
+  payments.forEach((payment, index) => {
+    if (index === 0) {
+      if (y + 16 + PAYMENT_ROW * 2 > BOTTOM) {
+        doc.addPage();
+        y = TOP;
+      }
+      paymentHeader("PAYMENT BREAKDOWN");
+    } else if (y + PAYMENT_ROW > BOTTOM) {
+      doc.addPage();
+      y = TOP;
+      paymentHeader("PAYMENT BREAKDOWN (CONTINUED)");
+    }
+    doc.font("Helvetica").fontSize(9.5).fillColor(MUTED);
+    cell(String(index + 1), "number", y + 7);
+    doc.fillColor(INK);
+    cell(payment.date, "item", y + 7);
+    cell(money(payment.amount), "total", y + 7);
+    y += PAYMENT_ROW;
+    doc.moveTo(LEFT, y).lineTo(RIGHT, y).lineWidth(0.5).stroke(LINE);
+  });
+  if (payments.length > 0) y += 20;
+
   for (const { heading, text } of content.textSections) {
     textSection(heading, text);
   }
@@ -365,6 +404,10 @@ export function generateInvoicePdf(
       ["Paid", paid],
     ],
     grandTotal: ["Balance due", Math.max(0, total - paid)],
+    payments: invoice.sale.installments.map(({ amount, paidAt }) => ({
+      date: formatPaymentDate(paidAt),
+      amount,
+    })),
     textSections: [{ heading: "Payment details and notes", text: invoice.notes }],
     clientSignatureLabel: "Received by",
     ...(invoice.status === "VOID" && { watermark: "VOID" }),

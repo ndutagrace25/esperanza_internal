@@ -47,6 +47,11 @@ const include = {
       status: true,
       totalAmount: true,
       paidAmount: true,
+      installments: {
+        where: { status: "PAID" },
+        select: { amount: true, paidAt: true },
+        orderBy: [{ paidAt: "asc" }, { createdAt: "asc" }],
+      },
       quotation: { select: { id: true, quotationNumber: true } },
     },
   },
